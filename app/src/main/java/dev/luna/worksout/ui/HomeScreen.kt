@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -27,6 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,18 +40,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.luna.worksout.data.Profile
 import dev.luna.worksout.model.Workout
+import dev.luna.worksout.tracking.FixRules
+import dev.luna.worksout.tracking.GpsGate
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private data class ActivityType(val key: String, val label: String)
 
@@ -61,15 +73,37 @@ private val activityTypes = listOf(
 
 @Composable
 fun HomeScreen(
+    profile: Profile,
     workouts: List<Workout>,
+    gps: GpsGate.State,
     onStart: (String) -> Unit,
     onOpen: (Workout) -> Unit,
+    onEditProfile: () -> Unit,
 ) {
     var selectedType by rememberSaveable { mutableStateOf("run") }
     val weekStart = remember { startOfWeekMillis() }
     val week = workouts.filter { it.startedMs >= weekStart }
     val weekDistance = week.sumOf { it.distanceM }
     val weekSeconds = week.sumOf { it.elapsedS }
+
+    // Watch for a usable fix only while this screen is in front, and again
+    // whenever we come back from granting permission or turning location on.
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> GpsGate.observe(context)
+                Lifecycle.Event.ON_PAUSE -> GpsGate.release()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            GpsGate.release()
+        }
+    }
 
     AuroraBackground {
         LazyColumn(
@@ -80,20 +114,26 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SectionLabel("LUNA WORKS OUT")
-                    Text(
-                        text = "Your routes, in light.",
-                        color = TextPrimary,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 34.sp,
-                    )
-                    Text(
-                        text = "Recorded on this phone. Nothing is uploaded.",
-                        color = TextTertiary,
-                        fontSize = 12.sp,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SectionLabel("LUNA WORKS OUT")
+                        Text(
+                            text = "${timeOfDayGreeting()}, ${profileFirstName(profile.name)}.",
+                            color = TextPrimary,
+                            fontSize = 29.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 33.sp,
+                        )
+                        Text(
+                            text = "Recorded on this phone. Nothing is uploaded.",
+                            color = TextTertiary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    ProfileButton(profile, onEditProfile)
                 }
             }
 
@@ -113,7 +153,7 @@ fun HomeScreen(
                 }
             }
 
-            item { StartCard(selectedType, onSelect = { selectedType = it }, onStart = { onStart(selectedType) }) }
+            item { StartCard(selectedType, gps, onSelect = { selectedType = it }, onStart = { onStart(selectedType) }) }
 
             item {
                 SectionLabel("YOUR ROUTES", Modifier.padding(top = 8.dp))
@@ -146,7 +186,22 @@ fun HomeScreen(
 }
 
 @Composable
-private fun StartCard(selected: String, onSelect: (String) -> Unit, onStart: () -> Unit) {
+private fun StartCard(
+    selected: String,
+    gps: GpsGate.State,
+    onSelect: (String) -> Unit,
+    onStart: () -> Unit,
+) {
+    val ready = gps.status == GpsGate.Status.READY
+    val searching = gps.status == GpsGate.Status.SEARCHING
+    val label = when (gps.status) {
+        GpsGate.Status.READY -> "Start recording"
+        GpsGate.Status.SEARCHING -> "Waiting for GPS…"
+        GpsGate.Status.NO_PERMISSION -> "Allow location"
+        GpsGate.Status.NEEDS_PRECISE -> "Allow precise location"
+        GpsGate.Status.DISABLED -> "Turn on location"
+    }
+
     GlassCard(Modifier.fillMaxWidth()) {
         Box(
             Modifier
@@ -204,8 +259,11 @@ private fun StartCard(selected: String, onSelect: (String) -> Unit, onStart: () 
                     }
                 }
 
+                GpsLine(gps)
+
                 Button(
                     onClick = onStart,
+                    enabled = !searching,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -213,14 +271,94 @@ private fun StartCard(selected: String, onSelect: (String) -> Unit, onStart: () 
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
                         contentColor = Color(0xFF03121A),
+                        disabledContainerColor = Color(0x14FFFFFF),
+                        disabledContentColor = TextTertiary,
                     ),
                 ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Start recording", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    if (ready) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GpsLine(gps: GpsGate.State) {
+    val text: String
+    val color: Color
+    when (gps.status) {
+        GpsGate.Status.READY -> {
+            text = "GPS locked · ±${gps.accuracyM.roundToInt()} m"
+            color = Good
+        }
+        GpsGate.Status.SEARCHING -> {
+            if (gps.accuracyM >= 0f) {
+                text = "GPS ±${gps.accuracyM.roundToInt()} m · waiting for ±${FixRules.REQUIRED_ACCURACY_M.roundToInt()} m"
+                color = Warn
+            } else {
+                text = "Finding satellites…"
+                color = TextSecondary
+            }
+        }
+        GpsGate.Status.DISABLED -> {
+            text = "Location is off on this phone."
+            color = Warn
+        }
+        GpsGate.Status.NEEDS_PRECISE -> {
+            text = "Precise location is needed for distance."
+            color = Warn
+        }
+        GpsGate.Status.NO_PERMISSION -> {
+            text = "Location permission is needed to record."
+            color = TextSecondary
+        }
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0x14FFFFFF))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        RecordDot(color = color, size = 6)
+        Text(text, color = color, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun ProfileButton(profile: Profile, onClick: () -> Unit) {
+    val initials = remember(profile.name) {
+        profile.name
+            .trim()
+            .split(' ')
+            .filter { it.isNotBlank() }
+            .take(2)
+            .map { it.first().uppercaseChar() }
+            .joinToString("")
+            .ifBlank { "?" }
+    }
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(Color(0x14FFFFFF))
+            .border(1.dp, Color(0x26FFFFFF), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initials,
+            color = Accent,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -276,6 +414,16 @@ private fun WorkoutRow(workout: Workout, onClick: () -> Unit) {
         }
     }
 }
+
+private fun timeOfDayGreeting(): String = when (LocalTime.now().hour) {
+    in 5..11 -> "Good morning"
+    in 12..16 -> "Good afternoon"
+    in 17..21 -> "Good evening"
+    else -> "Good night"
+}
+
+private fun profileFirstName(name: String): String =
+    name.trim().substringBefore(' ').ifBlank { "there" }
 
 private fun startOfWeekMillis(): Long =
     LocalDate.now()

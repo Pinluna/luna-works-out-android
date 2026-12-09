@@ -10,12 +10,16 @@ There are no accounts, no cloud, and no analytics.
 - **Target/compile:** API 37 (compile against 37.2), built with AGP 9.5.3 and
   Kotlin 2.2.10 (AGP built-in Kotlin)
 - **Stack:** Kotlin, Jetpack Compose (Material 3), osmdroid + OpenStreetMap
-  tiles, `LocationManager`, a location foreground service
+  tiles, Play services fused location with a `LocationManager` fallback, a
+  location foreground service
 
 ## What V1 does
 
+- A one-time local profile on first launch: name, date of birth, and optional
+  Woman/Man gender. No account and no server; edit it later from the home screen.
 - Start a run, ride, walk, or hike and record it in a foreground service, so
-  the screen can turn off and the workout keeps going.
+  the screen can turn off and the workout keeps going. Recording only starts
+  once GPS is confirmed at ±10 m or better.
 - Live distance, elapsed time, current speed (km/h), current pace (min/km),
   elevation gain, and GPS accuracy.
 - Real street map with the recorded polyline, auto-following while recording.
@@ -77,11 +81,14 @@ build, add your own signing config and run `./gradlew :app:assembleRelease`.
 
 - Workouts live in the app's private files directory:
   `files/activities/<id>.json`. They are not readable by other apps.
+- The profile is `files/profile.json` in the same private storage, owner-only,
+  and uses the desktop app's field names.
 - `android:allowBackup="false"`, and Android 12+ backup/transfer rules exclude
   everything.
 - The only network use is downloading map tiles from OpenStreetMap while a map
-  is visible. Tiles are cached in the app's cache directory, so a repeated route
-  still draws without a connection.
+  is visible, plus Play services location assistance if the device supports it.
+  Tiles are cached in the app's cache directory, so a repeated route still draws
+  without a connection.
 - GPX export goes through the system share sheet; you choose the destination.
 - No permissions beyond location, notifications, foreground service, network,
   and a wake lock used only while recording.
@@ -111,6 +118,12 @@ Because the app is sandboxed, the practical bridge to the desktop app is
 
 ## Recording behaviour
 
+- The Start button stays locked until a fresh fix is ±10 m or better. The home
+  screen listens with the Play services fused provider (network-assisted, usually
+  fast) and the raw provider at the same time, and unlocks on whichever produces
+  a good fix first. A fix may be up to 15 seconds old and still count.
+- That confirmed fix seeds the workout as its first point, so recording begins
+  with real data instead of another cold search.
 - GPS fixes with accuracy worse than 50 m are ignored for distance and the
   route; the UI warns above 25 m.
 - A point is added when the phone moved at least 1 m or 5 seconds passed.
@@ -134,19 +147,24 @@ app/src/main/java/dev/luna/worksout/
   LunaApp.kt               osmdroid configuration
   model/                   Workout, TrackPoint, RouteMath
   data/WorkoutStore.kt     atomic JSON files, one per workout
+  data/Profile.kt          local profile model, desktop-compatible JSON
+  data/ProfileStore.kt     atomic profile.json
   tracking/Tracker.kt      recording state machine, GPS filtering, live stats
+  tracking/GpsGate.kt      warm fused + raw listener that confirms a fix
+  tracking/FixRules.kt     the ±10 m / 15 s confirmation rule
   tracking/TrackingService.kt  foreground service, notification, wake lock
   export/GpxWriter.kt      GPX 1.1 writer
   export/GpxShare.kt       cache + FileProvider + share sheet
   ui/                      Compose screens, glass styling, map view
-app/src/test/               JVM unit tests (math, JSON, GPX, formatting)
+app/src/test/               JVM unit tests (math, JSON, profile, GPX, rules)
 ```
 
 ## Tests
 
-20 JVM unit tests cover the distance maths, elevation filtering, JSON round-trip
-and desktop schema compatibility, GPX validity/escaping, and unit formatting.
-They run without an emulator:
+35 JVM unit tests cover the distance maths, elevation filtering, JSON round-trip
+and desktop schema compatibility, the profile format and atomic store, the
+±10 m GPS confirmation rule, GPX validity/escaping, and unit formatting. They
+run without an emulator:
 
 ```bash
 ./gradlew :app:testDebugUnitTest

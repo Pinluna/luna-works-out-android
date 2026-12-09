@@ -16,8 +16,8 @@ android {
         applicationId = "dev.luna.worksout"
         minSdk = 26
         targetSdk = 37
-        versionCode = 102020100
-        versionName = "1.2.2.1.0"
+        versionCode = 102020200
+        versionName = "1.2.2.2.0"
     }
 
     buildTypes {
@@ -67,6 +67,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("com.google.android.gms:play-services-location:21.4.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

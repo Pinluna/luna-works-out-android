@@ -26,13 +26,16 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.luna.worksout.data.ProfileStore
 import dev.luna.worksout.data.WorkoutStore
 import dev.luna.worksout.model.Workout
+import dev.luna.worksout.tracking.GpsGate
 import dev.luna.worksout.tracking.Tracker
 import dev.luna.worksout.tracking.TrackingService
 import dev.luna.worksout.ui.DetailScreen
 import dev.luna.worksout.ui.HomeScreen
 import dev.luna.worksout.ui.LunaTheme
+import dev.luna.worksout.ui.ProfileScreen
 import dev.luna.worksout.ui.RecordingScreen
 
 class MainActivity : ComponentActivity() {
@@ -41,9 +44,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = WorkoutStore(this)
+        val profileStore = ProfileStore(this)
         setContent {
             LunaTheme {
-                LunaRoot(store)
+                LunaRoot(store, profileStore)
             }
         }
     }
@@ -64,7 +68,9 @@ private fun hasLocationPermission(context: Context): Boolean {
 private fun startRecording(context: Context, type: String) {
     // Tracker first: the service reads the live state when it starts up and
     // would stop itself immediately if the workout had not begun yet.
-    Tracker.start(context, type)
+    // The confirmed fix seeds the route so recording begins with a real point
+    // instead of another cold search.
+    Tracker.start(context, type, GpsGate.lastFix())
     ContextCompat.startForegroundService(
         context,
         Intent(context, TrackingService::class.java),
@@ -75,16 +81,34 @@ private fun stopRecordingService(context: Context) {
     context.stopService(Intent(context, TrackingService::class.java))
 }
 
+private fun openAppSettings(context: Context) {
+    context.startActivity(
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            "package:${context.packageName}".toUri(),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}
+
+private fun openLocationSettings(context: Context) {
+    context.startActivity(
+        Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}
+
 @Composable
-private fun LunaRoot(store: WorkoutStore) {
+private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
     val context = androidx.compose.ui.platform.LocalContext.current
     // "home" | "record" | "detail:<id>" — kept as a plain string so rotation
     // and process recreation restore the same screen without a nav library.
     var route by rememberSaveable { mutableStateOf("home") }
     var workouts by remember { mutableStateOf(store.list()) }
-    var pendingType by rememberSaveable { mutableStateOf("run") }
     var permissionDenied by remember { mutableStateOf(false) }
-    val trackerStatus by Tracker.state.collectAsStateWithLifecycle()
+    var profile by remember { mutableStateOf(profileStore.load()) }
+    var editingProfile by rememberSaveable { mutableStateOf(false) }
+    val trackerState by Tracker.state.collectAsStateWithLifecycle()
+    val gps by GpsGate.state.collectAsStateWithLifecycle()
 
     LaunchedEffect(route) {
         if (route == "home") workouts = store.list()
@@ -105,15 +129,45 @@ private fun LunaRoot(store: WorkoutStore) {
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             hasLocationPermission(context)
         if (granted) {
-            startRecording(context, pendingType)
-            route = "record"
+            // Start is not automatic: the home screen waits for a confirmed
+            // fix at or under 10 m before it unlocks.
+            GpsGate.observe(context)
         } else {
             permissionDenied = true
         }
     }
 
+    fun requestLocationPermissions() {
+        val permissions = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        }
+        permissionLauncher.launch(permissions.toTypedArray())
+    }
+
     when {
-        route == "record" || (route == "home" && trackerStatus.status != Tracker.Status.IDLE) -> {
+        profile == null -> ProfileScreen(
+            initial = null,
+            onSave = { saved ->
+                profileStore.save(saved)
+                profile = saved
+            },
+        )
+
+        editingProfile -> ProfileScreen(
+            initial = profile!!,
+            onSave = { saved ->
+                profileStore.save(saved)
+                profile = saved
+                editingProfile = false
+            },
+            onCancel = { editingProfile = false },
+        )
+
+        route == "record" || (route == "home" && trackerState.status != Tracker.Status.IDLE) -> {
             RecordingScreen(
                 onFinished = { workout: Workout? ->
                     stopRecordingService(context)
@@ -156,24 +210,23 @@ private fun LunaRoot(store: WorkoutStore) {
 
         else -> {
             HomeScreen(
+                profile = profile!!,
                 workouts = workouts,
+                gps = gps,
                 onStart = { type ->
-                    pendingType = type
-                    if (hasLocationPermission(context)) {
-                        startRecording(context, type)
-                        route = "record"
-                    } else {
-                        val permissions = mutableListOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            permissions += Manifest.permission.POST_NOTIFICATIONS
+                    when (gps.status) {
+                        GpsGate.Status.READY -> {
+                            startRecording(context, type)
+                            route = "record"
                         }
-                        permissionLauncher.launch(permissions.toTypedArray())
+                        GpsGate.Status.NO_PERMISSION -> requestLocationPermissions()
+                        GpsGate.Status.NEEDS_PRECISE -> openAppSettings(context)
+                        GpsGate.Status.DISABLED -> openLocationSettings(context)
+                        GpsGate.Status.SEARCHING -> Unit
                     }
                 },
                 onOpen = { workout -> route = "detail:${workout.id}" },
+                onEditProfile = { editingProfile = true },
             )
         }
     }
@@ -185,20 +238,15 @@ private fun LunaRoot(store: WorkoutStore) {
             text = {
                 Text(
                     "Luna Works Out records distance, speed, and the route from your " +
-                        "phone's location. Nothing is uploaded. Grant location access in " +
-                        "Settings to start a workout.",
+                        "phone's location. Nothing is uploaded. Grant precise location " +
+                        "access in Settings to start a workout.",
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         permissionDenied = false
-                        context.startActivity(
-                            Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                "package:${context.packageName}".toUri(),
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
+                        openAppSettings(context)
                     },
                 ) { Text("Open settings") }
             },

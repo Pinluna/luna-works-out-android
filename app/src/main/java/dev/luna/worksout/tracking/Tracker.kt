@@ -72,14 +72,28 @@ object Tracker {
     }
 
     @SuppressLint("MissingPermission")
-    fun start(context: Context, type: String) {
+    fun start(context: Context, type: String, seed: Location? = null) {
         accumulatedMs = 0
         segmentStartedAt = SystemClock.elapsedRealtime()
-        lastAccepted = null
+        val startedMs = System.currentTimeMillis()
+        // A confirmed fix from the gate becomes the first point, so the route
+        // and stats begin immediately rather than after another cold search.
+        val seedPoint = seed?.let {
+            TrackPoint(
+                lat = it.latitude,
+                lon = it.longitude,
+                ele = if (it.hasAltitude()) it.altitude else 0.0,
+                timeMs = startedMs,
+            )
+        }
+        lastAccepted = seedPoint
         _state.value = State(
             status = Status.RECORDING,
             type = type,
-            startedMs = System.currentTimeMillis(),
+            startedMs = startedMs,
+            accuracyM = if (seed?.hasAccuracy() == true) seed.accuracy else -1f,
+            points = listOfNotNull(seedPoint),
+            waitingForGps = seedPoint == null,
         )
         beginUpdates(context.applicationContext)
         handler.removeCallbacks(ticker)
