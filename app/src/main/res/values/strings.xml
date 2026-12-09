@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Luna Works Out</string>
+    <string name="recording_channel">Workout recording</string>
+    <string name="recording_channel_description">Shows live distance and time while a workout records.</string>
+</resources>

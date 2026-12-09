@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The artwork is full-bleed, so inset it to sit inside the 66 dp adaptive
+     icon safe zone and stay uncropped under circular and squircle masks. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_launcher_foreground"
+    android:inset="20%" />
