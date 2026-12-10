@@ -1,0 +1,64 @@
+name: Release APK
+
+# Builds the debug-signed APK on GitHub's runners and attaches it to the
+# matching release. Run this when a local upload is too slow to finish.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the APK to
+        required: true
+        default: v1.2.2.3.0
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: master
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Use the CI JDK instead of the local one
+        run: sed -i '/org.gradle.java.home/d' gradle.properties
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --install "platforms;android-37.2" "build-tools;37.0.0" > /dev/null
+
+      - name: Restore debug signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          mkdir -p "$HOME/.android"
+          printf '%s' "$KEYSTORE" | base64 -d > "$HOME/.android/debug.keystore"
+
+      - name: Test and build
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain
+
+      - name: Checksum
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk | tee SHA256SUMS
+
+      - name: Attach APK to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "$TAG" \
+            "app/build/outputs/apk/debug/app-debug.apk#luna-works-out-android-${TAG#v}.apk" \
+            --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luna-works-out-android-${{ inputs.tag }}
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            SHA256SUMS
