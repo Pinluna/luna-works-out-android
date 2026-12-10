@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,6 +108,10 @@ fun RouteMap(
     }
     // Fit the route once, then leave the map alone so the user can pan and zoom.
     val fitted = remember(mapView) { booleanArrayOf(false) }
+    // osmdroid's zoomToBoundingBox hangs forever in Projection.getCloserPixel if
+    // the MapView has no measured size yet (the AndroidView update block runs on
+    // attach, before the first layout). Wait until we know the size.
+    var laidOut by remember(mapView) { mutableStateOf(false) }
     // Only swap the tile layer when the mode actually changes; doing it every
     // animation frame would restart tile downloads.
     val satelliteApplied = remember(mapView) { booleanArrayOf(false) }
@@ -127,7 +135,11 @@ fun RouteMap(
     Box(modifier) {
         AndroidView(
             factory = { mapView },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size ->
+                    if (size.width > 0 && size.height > 0) laidOut = true
+                },
             update = { view ->
                 val source = if (satellite) SatelliteTiles else TileSourceFactory.MAPNIK
                 if (satellite != satelliteApplied[0]) {
@@ -160,7 +172,9 @@ fun RouteMap(
                                 view.controller.setCenter(GeoPoint(head.lat, head.lon))
                             }
                         }
-                        !fitted[0] && points.size >= 2 -> {
+                        // Only fit after layout: before that the view is 0x0 and
+                        // osmdroid's pixel projection loops without progress.
+                        !fitted[0] && points.size >= 2 && laidOut && view.width > 0 && view.height > 0 -> {
                             fitted[0] = true
                             view.zoomToBoundingBox(
                                 BoundingBox.fromGeoPoints(points.map { GeoPoint(it.lat, it.lon) }),
@@ -168,7 +182,7 @@ fun RouteMap(
                                 72,
                             )
                         }
-                        !fitted[0] -> {
+                        !fitted[0] && points.size == 1 -> {
                             fitted[0] = true
                             view.controller.setCenter(GeoPoint(points.first().lat, points.first().lon))
                             view.controller.setZoom(initialZoom)
