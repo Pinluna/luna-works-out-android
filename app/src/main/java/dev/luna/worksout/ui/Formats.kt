@@ -39,3 +39,21 @@ fun formatPace(metersPerSecond: Double): String {
 
 fun formatElevation(meters: Double): String =
     String.format(Locale.getDefault(), "%.0f m", meters)
+
+fun formatAltitude(meters: Double?): String =
+    if (meters == null || meters.isNaN()) "--" else String.format(Locale.getDefault(), "%.0f m", meters)
+
+/** The top of the speedometer, by activity type. */
+fun speedLimitKmh(type: String): Int = when (type) {
+    "ride" -> 40
+    "drive" -> 300
+    else -> 20 // run, walk, hike
+}
+
+fun typeLabel(type: String): String = when (type) {
+    "ride" -> "Ride"
+    "walk" -> "Walk"
+    "hike" -> "Hike"
+    "drive" -> "Drive"
+    else -> "Run"
+}

@@ -26,6 +26,7 @@ data class Workout(
     val distanceM: Double,
     val elevationGainM: Double,
     val points: List<TrackPoint>,
+    val maxSpeedMps: Double = 0.0,
 ) {
     val averageSpeedMps: Double
         get() = if (elapsedS > 0) distanceM / elapsedS.toDouble() else 0.0
@@ -42,6 +43,7 @@ data class Workout(
             .put("elapsed_s", elapsedS)
             .put("distance_m", distanceM)
             .put("elevation_gain_m", elevationGainM)
+            .put("max_speed_mps", maxSpeedMps)
         val array = JSONArray()
         for (point in points) {
             array.put(
@@ -81,6 +83,7 @@ data class Workout(
                 distanceM = root.optDouble("distance_m", 0.0),
                 elevationGainM = root.optDouble("elevation_gain_m", 0.0),
                 points = points,
+                maxSpeedMps = root.optDouble("max_speed_mps", 0.0),
             )
         }.getOrNull()
     }

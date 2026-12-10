@@ -3,6 +3,8 @@ package dev.luna.worksout.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,7 @@ private val activityTypes = listOf(
     ActivityType("ride", "Ride"),
     ActivityType("walk", "Walk"),
     ActivityType("hike", "Hike"),
+    ActivityType("drive", "Drive"),
 )
 
 @Composable
@@ -232,7 +235,10 @@ private fun StartCard(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     for (type in activityTypes) {
                         val active = type.key == selected
                         Box(

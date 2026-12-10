@@ -48,6 +48,19 @@ fun StopGlyph(color: Color, modifier: Modifier = Modifier, size: Int = 20) {
 }
 
 @Composable
+fun PlayGlyph(color: Color, modifier: Modifier = Modifier, size: Int = 20) {
+    Canvas(modifier.size(size.dp)) {
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(this@Canvas.size.width * 0.26f, this@Canvas.size.height * 0.14f)
+            lineTo(this@Canvas.size.width * 0.86f, this@Canvas.size.height * 0.5f)
+            lineTo(this@Canvas.size.width * 0.26f, this@Canvas.size.height * 0.86f)
+            close()
+        }
+        drawPath(path, color = color)
+    }
+}
+
+@Composable
 fun RecordDot(color: Color, modifier: Modifier = Modifier, size: Int = 10) {
     Canvas(modifier.size(size.dp)) {
         drawCircle(color = color, radius = this.size.minDimension / 2f)

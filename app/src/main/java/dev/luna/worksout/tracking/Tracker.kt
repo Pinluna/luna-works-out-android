@@ -38,6 +38,7 @@ object Tracker {
         val elapsedMs: Long = 0L,
         val distanceM: Double = 0.0,
         val elevationGainM: Double = 0.0,
+        val altitudeM: Double = Double.NaN,
         val speedMps: Double = 0.0,
         val maxSpeedMps: Double = 0.0,
         val accuracyM: Float = -1f,
@@ -91,6 +92,7 @@ object Tracker {
             status = Status.RECORDING,
             type = type,
             startedMs = startedMs,
+            altitudeM = if (seed?.hasAltitude() == true) seed.altitude else Double.NaN,
             accuracyM = if (seed?.hasAccuracy() == true) seed.accuracy else -1f,
             points = listOfNotNull(seedPoint),
             waitingForGps = seedPoint == null,
@@ -160,6 +162,7 @@ object Tracker {
                 distanceM = current.distanceM,
                 elevationGainM = current.elevationGainM,
                 points = current.points,
+                maxSpeedMps = current.maxSpeedMps,
             )
         }
 
@@ -244,6 +247,7 @@ object Tracker {
 
         var distance = current.distanceM
         var elevation = current.elevationGainM
+        var altitude = if (location.hasAltitude()) location.altitude else current.altitudeM
         var speed = current.speedMps
         var maxSpeed = current.maxSpeedMps
         var points = current.points
@@ -288,6 +292,7 @@ object Tracker {
         _state.value = current.copy(
             distanceM = distance,
             elevationGainM = elevation,
+            altitudeM = altitude,
             speedMps = speed,
             maxSpeedMps = maxSpeed,
             accuracyM = accuracy,
@@ -309,6 +314,7 @@ object Tracker {
             "ride" -> "ride"
             "walk" -> "walk"
             "hike" -> "hike"
+            "drive" -> "drive"
             else -> "run"
         }
         return "$part $label"

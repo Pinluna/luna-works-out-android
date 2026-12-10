@@ -45,4 +45,22 @@ class FormatsTest {
     fun elevationIsWholeMetres() {
         assertEquals("128 m", formatElevation(127.6))
     }
+
+    @Test
+    fun altitudeHandlesMissingFixes() {
+        assertEquals("128 m", formatAltitude(127.6))
+        assertEquals("--", formatAltitude(null))
+        assertEquals("--", formatAltitude(Double.NaN))
+    }
+
+    @Test
+    fun speedometerScaleDependsOnActivity() {
+        assertEquals(20, speedLimitKmh("run"))
+        assertEquals(20, speedLimitKmh("walk"))
+        assertEquals(20, speedLimitKmh("hike"))
+        assertEquals(40, speedLimitKmh("ride"))
+        assertEquals(300, speedLimitKmh("drive"))
+        assertEquals("Drive", typeLabel("drive"))
+        assertEquals("Run", typeLabel("something-else"))
+    }
 }

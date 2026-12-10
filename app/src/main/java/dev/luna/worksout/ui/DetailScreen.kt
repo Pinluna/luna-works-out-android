@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.luna.worksout.export.GpxShare
+import dev.luna.worksout.model.RouteMath
 import dev.luna.worksout.model.Workout
 import java.time.Instant
 import java.time.ZoneId
@@ -53,6 +54,11 @@ fun DetailScreen(
     val locale = LocalLocale.current.platformLocale
     var confirmDelete by remember { mutableStateOf(false) }
     val started = Instant.ofEpochMilli(workout.startedMs).atZone(ZoneId.systemDefault())
+    // Older files did not store a peak; reconstruct one from the track.
+    val peakSpeed = remember(workout) {
+        if (workout.maxSpeedMps > 0.0) workout.maxSpeedMps else RouteMath.maxSpeedMps(workout.points)
+    }
+    val altitude = remember(workout) { RouteMath.altitudeSummary(workout.points) }
 
     BackHandler(onBack = onBack)
 
@@ -100,22 +106,11 @@ fun DetailScreen(
 
             item {
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Box(Modifier.height(270.dp)) {
-                        if (workout.points.size >= 2) {
-                            RouteMap(
-                                points = workout.points,
-                                modifier = Modifier.fillMaxSize(),
-                                initialZoom = 14.0,
-                            )
-                        } else {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    "No route was recorded",
-                                    color = TextSecondary,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
+                    Box(Modifier.height(320.dp)) {
+                        JourneyMap(
+                            points = workout.points,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                 }
             }
@@ -140,22 +135,22 @@ fun DetailScreen(
                         }
                         Row(Modifier.fillMaxWidth()) {
                             StatTile(
-                                label = "Avg pace",
+                                label = "Avg time",
                                 value = formatPace(workout.averageSpeedMps),
                                 unit = "/km",
                                 modifier = Modifier.weight(1f),
                             )
                             StatTile(
-                                label = "Avg speed",
-                                value = formatSpeedKmh(workout.averageSpeedMps),
-                                unit = "km/h",
+                                label = "Ascent",
+                                value = formatElevation(workout.elevationGainM),
                                 modifier = Modifier.weight(1f),
                             )
                         }
                         Row(Modifier.fillMaxWidth()) {
                             StatTile(
-                                label = "Elevation gain",
-                                value = formatElevation(workout.elevationGainM),
+                                label = "Max speed",
+                                value = formatSpeedKmh(peakSpeed),
+                                unit = "km/h",
                                 modifier = Modifier.weight(1f),
                             )
                             StatTile(
@@ -163,6 +158,54 @@ fun DetailScreen(
                                 value = workout.points.size.toString(),
                                 modifier = Modifier.weight(1f),
                             )
+                        }
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Speedometer(
+                            valueMps = workout.averageSpeedMps,
+                            type = workout.type,
+                            label = "Average speed",
+                            peakMps = peakSpeed,
+                            modifier = Modifier.width(236.dp),
+                        )
+                    }
+                }
+            }
+
+            item {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        ElevationChart(workout.points)
+                        if (altitude != null) {
+                            Row(Modifier.fillMaxWidth()) {
+                                StatTile(
+                                    label = "Low point",
+                                    value = formatElevation(altitude.minM),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatTile(
+                                    label = "High point",
+                                    value = formatElevation(altitude.maxM),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                StatTile(
+                                    label = "Descent",
+                                    value = formatElevation(altitude.lossM),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }

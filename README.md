@@ -2,8 +2,10 @@
 
 A native Android companion to the desktop **Luna Works Out** app. It records a
 workout with the phone's GPS — live distance, elapsed time, speed and pace,
-elevation gain, and the route on a real street map — entirely on the device.
-There are no accounts, no cloud, and no analytics.
+altitude and elevation gain, and the route on a real map — entirely on the
+device. Saved workouts open on a satellite journey view with an animated
+route replay, an altitude profile, and a speed gauge. There are no accounts,
+no cloud, and no analytics.
 
 - **Package:** `dev.luna.worksout`
 - **Min Android:** 8.0 (API 26)
@@ -17,20 +19,28 @@ There are no accounts, no cloud, and no analytics.
 
 - A one-time local profile on first launch: name, date of birth, and optional
   Woman/Man gender. No account and no server; edit it later from the home screen.
-- Start a run, ride, walk, or hike and record it in a foreground service, so
-  the screen can turn off and the workout keeps going. Recording only starts
+- Start a run, ride, walk, hike, or drive and record it in a foreground service,
+  so the screen can turn off and the workout keeps going. Recording only starts
   once GPS is confirmed at ±10 m or better.
 - Live distance, elapsed time, current speed (km/h), current pace (min/km),
-  elevation gain, and GPS accuracy.
-- Real street map with the recorded polyline, auto-following while recording.
+  current altitude, elevation gain, and GPS accuracy, plus a colour speedometer
+  that tops out at 20 km/h (run/walk/hike), 40 km/h (ride) or 300 km/h (drive).
+- Real map with the recorded polyline, auto-following while recording.
 - Pause and resume (in the app or from the notification), finish, or discard.
 - Saves one JSON file per workout in app-private storage.
-- History on the home screen, a detail screen with a fitted route map, and
-  **Export GPX** through the system share sheet.
+- History on the home screen and a detail screen with:
+  - satellite route playback that draws the journey in, with play/pause,
+    replay and a scrub slider;
+  - distance, time, average time per kilometre, ascent, and peak speed;
+  - an average-speed speedometer with the peak marked;
+  - an altitude-versus-distance profile with low/high points and descent;
+  - **Export GPX** through the system share sheet.
 - Week-to-date summary on the home screen.
 
 Out of scope for V1: splits, auto-pause, countdown, vibration cues, cloud sync,
-and importing GPX back into the phone. Those may come later.
+importing GPX back into the phone, and true 3D map tilt or buildings. The
+journey playback draws the line in 2D over satellite imagery. Those may come
+later.
 
 ## Build
 
@@ -85,10 +95,10 @@ build, add your own signing config and run `./gradlew :app:assembleRelease`.
   and uses the desktop app's field names.
 - `android:allowBackup="false"`, and Android 12+ backup/transfer rules exclude
   everything.
-- The only network use is downloading map tiles from OpenStreetMap while a map
-  is visible, plus Play services location assistance if the device supports it.
-  Tiles are cached in the app's cache directory, so a repeated route still draws
-  without a connection.
+- The only network use is downloading map tiles from OpenStreetMap or Esri while
+  a map is visible, plus Play services location assistance if the device
+  supports it. Tiles are cached in the app's cache directory, so a repeated
+  route still draws without a connection.
 - GPX export goes through the system share sheet; you choose the destination.
 - No permissions beyond location, notifications, foreground service, network,
   and a wake lock used only while recording.
@@ -109,9 +119,15 @@ The JSON shape matches the desktop app's activity files:
   "elapsed_s": 1845,
   "distance_m": 5120.4,
   "elevation_gain_m": 42.0,
+  "max_speed_mps": 4.2,
   "points": [[52.3791, 4.9003, 12.5, 1766000000000]]
 }
 ```
+
+`max_speed_mps` is an addition; the desktop app ignores keys it does not know,
+and older phone recordings without it fall back to a peak derived from the
+track. The same applies to the `drive` activity type: the phone records it, and
+the desktop GPX import reads an unknown type as a run.
 
 Because the app is sandboxed, the practical bridge to the desktop app is
 **Export GPX** on the detail screen and **Import GPX** in the desktop app.
@@ -128,9 +144,12 @@ Because the app is sandboxed, the practical bridge to the desktop app is
   route; the UI warns above 25 m.
 - A point is added when the phone moved at least 1 m or 5 seconds passed.
 - Speed is smoothed (55% previous / 45% new) and comes from the GPS report when
-  available, otherwise from distance over time.
+  available, otherwise from distance over time. The highest smoothed speed is
+  saved as `max_speed_mps` and marked on the detail speedometer.
 - Elevation gain ignores rises under 1.5 m and breaks the chain on fixes
-  without altitude.
+  without altitude. Current altitude is shown live from fixes that carry one.
+- The detail screen's journey playback draws the route in over Esri satellite
+  tiles; it is 2D (no camera tilt) but includes play/pause, replay and scrubbing.
 - Elapsed time uses `SystemClock.elapsedRealtime()`, so it keeps counting while
   the device sleeps; pausing freezes it.
 - A partial wake lock is held while the service runs so GPS updates keep
@@ -156,15 +175,19 @@ app/src/main/java/dev/luna/worksout/
   export/GpxWriter.kt      GPX 1.1 writer
   export/GpxShare.kt       cache + FileProvider + share sheet
   ui/                      Compose screens, glass styling, map view
+  ui/RouteMap.kt           OSM / Esri map, partial route and moving marker
+  ui/JourneyMap.kt         satellite journey playback with controls
+  ui/ElevationChart.kt     altitude-versus-distance profile
+  ui/Speedometer.kt        green-to-red speed gauge
 app/src/test/               JVM unit tests (math, JSON, profile, GPX, rules)
 ```
 
 ## Tests
 
-35 JVM unit tests cover the distance maths, elevation filtering, JSON round-trip
-and desktop schema compatibility, the profile format and atomic store, the
-±10 m GPS confirmation rule, GPX validity/escaping, and unit formatting. They
-run without an emulator:
+42 JVM unit tests cover the distance, altitude, interpolation and peak-speed
+maths, JSON round-trip and desktop schema compatibility, the profile format and
+atomic store, the ±10 m GPS confirmation rule, GPX validity/escaping, and unit
+formatting. They run without an emulator:
 
 ```bash
 ./gradlew :app:testDebugUnitTest

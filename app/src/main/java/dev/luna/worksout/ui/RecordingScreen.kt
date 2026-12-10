@@ -100,36 +100,45 @@ fun RecordingScreen(
             }
 
             GlassCard(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(Modifier.fillMaxWidth()) {
-                        StatTile(
-                            label = "Time",
-                            value = formatDuration(state.elapsedMs),
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            label = "Pace",
-                            value = formatPace(state.speedMps),
-                            unit = "/km",
-                            modifier = Modifier.weight(1f),
-                        )
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth()) {
+                            LiveStat(
+                                label = "Time",
+                                value = formatDuration(state.elapsedMs),
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiveStat(
+                                label = "Pace",
+                                value = formatPace(state.speedMps),
+                                unit = "/km",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth()) {
+                            LiveStat(
+                                label = "Altitude",
+                                value = formatAltitude(state.altitudeM),
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiveStat(
+                                label = "Ascent",
+                                value = formatElevation(state.elevationGainM),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
-                    Row(Modifier.fillMaxWidth()) {
-                        StatTile(
-                            label = "Speed",
-                            value = formatSpeedKmh(state.speedMps),
-                            unit = "km/h",
-                            modifier = Modifier.weight(1f),
-                        )
-                        StatTile(
-                            label = "Elevation",
-                            value = formatElevation(state.elevationGainM),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    Speedometer(
+                        valueMps = state.speedMps,
+                        type = state.type,
+                        modifier = Modifier.width(128.dp),
+                    )
                 }
             }
 
@@ -262,6 +271,40 @@ private fun StatusPill(paused: Boolean) {
             fontFamily = LunaMono,
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+@Composable
+private fun LiveStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    unit: String? = null,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label.uppercase(),
+            color = TextTertiary,
+            fontSize = 9.sp,
+            letterSpacing = 1.4.sp,
+            fontFamily = LunaMono,
+        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                color = TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (unit != null) {
+                Text(
+                    text = " $unit",
+                    modifier = Modifier.padding(bottom = 2.dp),
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                )
+            }
+        }
     }
 }
 

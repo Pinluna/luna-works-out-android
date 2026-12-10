@@ -21,6 +21,7 @@ class WorkoutJsonTest {
             TrackPoint(52.3791, 4.9003, 12.5, 1_766_000_000_000),
             TrackPoint(52.3801, 4.9013, 13.0, 1_766_000_001_000),
         ),
+        maxSpeedMps = 4.2,
     )
 
     @Test
@@ -36,6 +37,7 @@ class WorkoutJsonTest {
         assertEquals(sample.elapsedS, parsed.elapsedS)
         assertEquals(sample.distanceM, parsed.distanceM, 1e-6)
         assertEquals(sample.elevationGainM, parsed.elevationGainM, 1e-6)
+        assertEquals(sample.maxSpeedMps, parsed.maxSpeedMps, 1e-6)
         assertEquals(2, parsed.points.size)
         assertEquals(52.3791, parsed.points[0].lat, 1e-9)
         assertEquals(4.9003, parsed.points[0].lon, 1e-9)
@@ -51,7 +53,8 @@ class WorkoutJsonTest {
         assertTrue(root.getJSONArray("points").length() == 2)
         for (key in listOf(
             "version", "id", "name", "type", "notes", "source",
-            "started_ms", "elapsed_s", "distance_m", "elevation_gain_m", "points",
+            "started_ms", "elapsed_s", "distance_m", "elevation_gain_m",
+            "max_speed_mps", "points",
         )) {
             if (!root.has(key)) throw AssertionError("missing key $key")
         }
@@ -75,6 +78,7 @@ class WorkoutJsonTest {
         assertEquals(0.0, parsed.distanceM, 0.0)
         assertEquals(1, parsed.points.size)
         assertEquals(0.0, parsed.points[0].ele, 0.0)
+        assertEquals(0.0, parsed.maxSpeedMps, 0.0)
     }
 
     @Test

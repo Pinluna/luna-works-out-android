@@ -1,5 +1,8 @@
 package dev.luna.worksout.ui
 
+import android.content.Context
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,16 +21,47 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.luna.worksout.model.RouteMath
 import dev.luna.worksout.model.TrackPoint
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 /**
+ * Esri's World Imagery is the satellite layer the journey view uses. Tiles are
+ * cached by osmdroid like the street map, so a route you have already watched
+ * still plays offline.
+ */
+private object SatelliteTiles : OnlineTileSourceBase(
+    "EsriWorldImagery",
+    0,
+    19,
+    256,
+    "",
+    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
+    "© Esri, Maxar, Earthstar Geographics",
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val zoom = MapTileIndex.getZoom(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        return baseUrl + zoom + "/" + y + "/" + x
+    }
+}
+
+/**
  * A real OpenStreetMap view with the recorded line on top. Tiles come from
- * OSM; the app keeps a small cache so a repeated route still draws offline.
+ * OSM (or Esri when [satellite] is true); the app keeps a small cache so a
+ * repeated route still draws offline.
+ *
+ * [progress] draws only the first fraction of the route, which lets the
+ * detail screen replay the journey like a map animation. [markerPoint] is the
+ * moving dot at the head of that line.
  */
 @Composable
 fun RouteMap(
@@ -35,6 +69,9 @@ fun RouteMap(
     modifier: Modifier = Modifier,
     follow: Boolean = false,
     initialZoom: Double = 16.0,
+    satellite: Boolean = false,
+    progress: Float = 1f,
+    markerPoint: TrackPoint? = null,
 ) {
     val context = LocalContext.current
     val mapView = remember {
@@ -50,14 +87,26 @@ fun RouteMap(
     val route = remember(mapView) {
         Polyline().apply {
             outlinePaint.color = 0xFF54C8F2.toInt()
-            outlinePaint.strokeWidth = 9f
+            outlinePaint.strokeWidth = 11f
             outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
             outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
             isGeodesic = true
         }.also { mapView.overlays.add(it) }
     }
+    val marker = remember(mapView) {
+        Marker(mapView).apply {
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setIcon(headMarkerIcon(context))
+            setOnMarkerClickListener { _, _ -> true }
+            mapView.overlays.add(this)
+            isEnabled = false
+        }
+    }
     // Fit the route once, then leave the map alone so the user can pan and zoom.
     val fitted = remember(mapView) { booleanArrayOf(false) }
+    // Only swap the tile layer when the mode actually changes; doing it every
+    // animation frame would restart tile downloads.
+    val satelliteApplied = remember(mapView) { booleanArrayOf(false) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, mapView) {
@@ -80,29 +129,48 @@ fun RouteMap(
             factory = { mapView },
             modifier = Modifier.fillMaxSize(),
             update = { view ->
-                val geoPoints = points.map { GeoPoint(it.lat, it.lon) }
-                route.setPoints(geoPoints)
-                if (geoPoints.isNotEmpty()) {
-                    val last = geoPoints.last()
+                val source = if (satellite) SatelliteTiles else TileSourceFactory.MAPNIK
+                if (satellite != satelliteApplied[0]) {
+                    view.setTileSource(source)
+                    satelliteApplied[0] = satellite
+                }
+                val drawn = pointsUpTo(points, progress)
+                route.setPoints(geoPointsFor(drawn))
+
+                val head = markerPoint ?: drawn.lastOrNull()
+                if (head != null) {
+                    marker.isEnabled = true
+                    marker.position = GeoPoint(head.lat, head.lon)
+                } else {
+                    marker.isEnabled = false
+                }
+
+                if (points.isNotEmpty()) {
                     when {
-                        follow -> {
-                            val moved = dev.luna.worksout.model.RouteMath.distanceM(
+                        // During playback the map follows the dot but keeps the
+                        // zoom that was fitted to the whole journey.
+                        follow && head != null -> {
+                            val moved = RouteMath.distanceM(
                                 view.mapCenter.latitude,
                                 view.mapCenter.longitude,
-                                last.latitude,
-                                last.longitude,
+                                head.lat,
+                                head.lon,
                             )
-                            if (moved > 8.0) {
-                                view.controller.setCenter(last)
+                            if (moved > 12.0) {
+                                view.controller.setCenter(GeoPoint(head.lat, head.lon))
                             }
                         }
-                        !fitted[0] && geoPoints.size >= 2 -> {
+                        !fitted[0] && points.size >= 2 -> {
                             fitted[0] = true
-                            view.zoomToBoundingBox(BoundingBox.fromGeoPoints(geoPoints), true, 72)
+                            view.zoomToBoundingBox(
+                                BoundingBox.fromGeoPoints(points.map { GeoPoint(it.lat, it.lon) }),
+                                true,
+                                72,
+                            )
                         }
                         !fitted[0] -> {
                             fitted[0] = true
-                            view.controller.setCenter(geoPoints.first())
+                            view.controller.setCenter(GeoPoint(points.first().lat, points.first().lon))
                             view.controller.setZoom(initialZoom)
                         }
                     }
@@ -110,9 +178,9 @@ fun RouteMap(
                 view.invalidate()
             },
         )
-        // OpenStreetMap's tile policy asks for visible attribution.
+        // Tile sources ask for visible attribution.
         Text(
-            text = "© OpenStreetMap contributors",
+            text = if (satellite) "Imagery © Esri, Maxar" else "© OpenStreetMap contributors",
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .background(Color(0xB306070C))
@@ -120,5 +188,58 @@ fun RouteMap(
             color = Color(0xCCFFFFFF),
             fontSize = 8.sp,
         )
+    }
+}
+
+/** The part of [points] up to [progress] (0..1), ending with an interpolated head. */
+private fun pointsUpTo(points: List<TrackPoint>, progress: Float): List<TrackPoint> {
+    if (points.isEmpty()) return emptyList()
+    if (progress >= 1f) return points
+    if (progress <= 0f) return points.take(1)
+    val distances = RouteMath.cumulativeDistances(points)
+    val total = distances.lastOrNull() ?: 0.0
+    if (total <= 0.0) return points.take(1)
+    val target = total * progress.coerceIn(0f, 1f)
+    val out = ArrayList<TrackPoint>()
+    for (i in points.indices) {
+        if (distances[i] > target) break
+        out += points[i]
+    }
+    val head = RouteMath.positionAtDistance(points, target)
+    if (head != null) out += head
+    return out
+}
+
+/**
+ * osmdroid wants a list of GeoPoints. Very long tracks are thinned so the
+ * playback animation does not allocate tens of thousands of objects per frame.
+ */
+private fun geoPointsFor(points: List<TrackPoint>): List<GeoPoint> {
+    if (points.size <= 1_500) {
+        return points.map { GeoPoint(it.lat, it.lon) }
+    }
+    val step = points.size / 1_500 + 1
+    val out = ArrayList<GeoPoint>(points.size / step + 2)
+    var index = 0
+    while (index < points.size) {
+        val point = points[index]
+        out += GeoPoint(point.lat, point.lon)
+        index += step
+    }
+    val last = points.last()
+    if (out.last().latitude != last.lat || out.last().longitude != last.lon) {
+        out += GeoPoint(last.lat, last.lon)
+    }
+    return out
+}
+
+private fun headMarkerIcon(context: Context): Drawable {
+    val density = context.resources.displayMetrics.density
+    val size = (20 * density).toInt().coerceAtLeast(28)
+    return GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(0xFF54C8F2.toInt())
+        setStroke((3.5f * density).toInt().coerceAtLeast(4), android.graphics.Color.WHITE)
+        setSize(size, size)
     }
 }

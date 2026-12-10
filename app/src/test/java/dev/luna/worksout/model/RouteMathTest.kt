@@ -57,4 +57,67 @@ class RouteMathTest {
             1e-9,
         )
     }
+
+    @Test
+    fun cumulativeDistancesGrowAlongTheRoute() {
+        val points = listOf(
+            TrackPoint(52.0, 4.0, 0.0, 0),
+            TrackPoint(52.001, 4.0, 0.0, 1_000),
+            TrackPoint(52.002, 4.0, 0.0, 2_000),
+        )
+        val distances = RouteMath.cumulativeDistances(points)
+        assertEquals(0.0, distances[0], 1e-9)
+        assertEquals(111.2, distances[1], 2.0)
+        assertEquals(222.4, distances[2], 3.0)
+    }
+
+    @Test
+    fun altitudeSummarySplitsClimbAndDescent() {
+        val points = listOf(
+            TrackPoint(52.0, 4.0, 10.0, 0),
+            TrackPoint(52.001, 4.0, 25.0, 1_000),
+            TrackPoint(52.002, 4.0, 15.0, 2_000),
+            TrackPoint(52.003, 4.0, 30.0, 3_000),
+        )
+        val summary = RouteMath.altitudeSummary(points)!!
+        assertEquals(10.0, summary.minM, 1e-9)
+        assertEquals(30.0, summary.maxM, 1e-9)
+        assertEquals(30.0, summary.gainM, 1e-9)
+        assertEquals(10.0, summary.lossM, 1e-9)
+        assertEquals(4, summary.samples)
+    }
+
+    @Test
+    fun altitudeSummaryNeedsSamples() {
+        assertEquals(null, RouteMath.altitudeSummary(emptyList()))
+        assertEquals(
+            null,
+            RouteMath.altitudeSummary(listOf(TrackPoint(52.0, 4.0, 12.0, 0))),
+        )
+    }
+
+    @Test
+    fun positionAtDistanceInterpolates() {
+        val points = listOf(
+            TrackPoint(52.0, 4.0, 10.0, 0),
+            TrackPoint(52.002, 4.0, 20.0, 2_000),
+        )
+        val middle = RouteMath.positionAtDistance(points, RouteMath.cumulativeDistances(points).last() / 2)!!
+        assertEquals(52.001, middle.lat, 1e-6)
+        assertEquals(4.0, middle.lon, 1e-9)
+        assertEquals(15.0, middle.ele, 1e-6)
+        assertEquals(1_000, middle.timeMs)
+    }
+
+    @Test
+    fun maxSpeedUsesTimeBetweenPoints() {
+        val points = listOf(
+            TrackPoint(52.0, 4.0, 0.0, 0),
+            TrackPoint(52.001, 4.0, 0.0, 10_000),
+            TrackPoint(52.003, 4.0, 0.0, 20_000),
+        )
+        // ~111 m / 10 s = 11.1 m/s, then ~222 m / 10 s = 22.2 m/s.
+        assertEquals(22.2, RouteMath.maxSpeedMps(points), 0.5)
+        assertEquals(0.0, RouteMath.maxSpeedMps(emptyList()), 1e-9)
+    }
 }
