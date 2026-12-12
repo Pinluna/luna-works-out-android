@@ -1,5 +1,7 @@
 package dev.luna.worksout.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -7,13 +9,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,6 +50,8 @@ fun Speedometer(
     val fraction = (valueKmh / limit).toFloat().coerceIn(0f, 1f)
     val peakKmh = peakMps?.let { (it * 3.6).coerceAtLeast(0.0) }
     val peakFraction = peakKmh?.let { (it / limit).toFloat().coerceIn(0f, 1f) }
+    val divisions = speedScaleDivisions(limit)
+    val activeTick = (fraction * divisions).roundToInt()
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -52,6 +61,12 @@ fun Speedometer(
             letterSpacing = 1.4.sp,
             fontFamily = LunaMono,
         )
+        val labelPaint = remember {
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                textAlign = Paint.Align.CENTER
+            }
+        }
         Canvas(
             Modifier
                 .fillMaxWidth()
@@ -95,18 +110,47 @@ fun Speedometer(
                 )
             }
 
-            // Quarter ticks.
-            for (tick in 0..4) {
-                val angle = Math.toRadians(180.0 + 180.0 * (tick / 4.0))
-                val outer = radius - stroke * 0.6f
-                val inner = radius - stroke * 1.9f
+            // Minor ticks every fifth of a division, major ticks at each
+            // labelled speed.
+            val minorTicks = divisions * 5
+            for (tick in 0..minorTicks) {
+                val major = tick % 5 == 0
+                val angle = Math.toRadians(180.0 + 180.0 * (tick.toDouble() / minorTicks))
+                val outer = radius - stroke * 0.55f
+                val inner = radius - stroke * if (major) 1.85f else 1.55f
                 drawLine(
-                    color = Color(0x45FFFFFF),
+                    color = if (major) Color(0x59FFFFFF) else Color(0x26FFFFFF),
                     start = Offset(center.x + cos(angle).toFloat() * inner, center.y + sin(angle).toFloat() * inner),
                     end = Offset(center.x + cos(angle).toFloat() * outer, center.y + sin(angle).toFloat() * outer),
-                    strokeWidth = 2f,
+                    strokeWidth = if (major) stroke * 0.22f else stroke * 0.12f,
                     cap = StrokeCap.Round,
                 )
+            }
+
+            // Speed scale. Every label is dim until the needle reaches its
+            // mark, then it glows in the theme accent.
+            labelPaint.textSize = 8.5.sp.toPx()
+            val labelRadius = radius - stroke * 3.05f
+            val metrics = labelPaint.fontMetrics
+            for (tick in 0..divisions) {
+                val angle = Math.toRadians(180.0 + 180.0 * (tick.toDouble() / divisions))
+                val text = (limit.toDouble() * tick / divisions).roundToInt().toString()
+                val x = center.x + cos(angle).toFloat() * labelRadius
+                val baseline = center.y + sin(angle).toFloat() * labelRadius -
+                    (metrics.ascent + metrics.descent) / 2f
+                if (tick == activeTick) {
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = Accent.copy(alpha = 0.62f).toArgb()
+                    labelPaint.setShadowLayer(stroke * 1.15f, 0f, 0f, Accent.toArgb())
+                    drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = Color(0xFFDDF7FF).toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
+                } else {
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = Color(0x66FFFFFF).toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(text, x, baseline, labelPaint)
+                }
             }
 
             // Peak tick (detail view).
@@ -123,9 +167,9 @@ fun Speedometer(
                 )
             }
 
-            // Needle.
+            // Needle, kept inside the speed labels.
             val angle = Math.toRadians(180.0 + 180.0 * fraction)
-            val length = radius - stroke * 2.5f
+            val length = radius - stroke * 4.15f
             drawLine(
                 color = Color(0xF2FFFFFF),
                 start = center,
@@ -142,15 +186,14 @@ fun Speedometer(
             color = TextPrimary,
             fontSize = 32.sp,
             fontWeight = FontWeight.SemiBold,
+            style = TextStyle(
+                shadow = Shadow(
+                    color = Accent.copy(alpha = 0.62f),
+                    blurRadius = 14f,
+                ),
+            ),
         )
         Text(text = "km/h", color = TextSecondary, fontSize = 11.sp)
-        Text(
-            text = "0 · $limit",
-            color = TextTertiary,
-            fontSize = 9.sp,
-            modifier = Modifier.padding(top = 2.dp),
-            fontFamily = LunaMono,
-        )
         if (peakKmh != null && peakKmh > 0.5) {
             Text(
                 text = "max ${peakKmh.roundToInt()} km/h",
@@ -161,6 +204,9 @@ fun Speedometer(
         }
     }
 }
+
+/** How many labelled intervals fit comfortably on the half dial. */
+private fun speedScaleDivisions(limitKmh: Int): Int = if (limitKmh > 40) 6 else 4
 
 /** Green at rest, lime, amber, orange, red at the top of the dial. */
 private fun gaugeColor(t: Float): Color {

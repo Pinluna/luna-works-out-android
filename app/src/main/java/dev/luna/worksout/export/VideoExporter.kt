@@ -533,15 +533,46 @@ object VideoExporter {
                 needle,
             )
             canvas.drawCircle(cx, cy, 9f, needle)
+            val value = kmh.roundToInt().toString()
+            val valuePaint = paint(54f, INK, bold = true).apply {
+                setShadowLayer(14f, 0f, 0f, ACCENT)
+            }
             canvas.drawText(
-                kmh.roundToInt().toString(),
-                cx - paint(54f, INK, bold = true).measureText(kmh.roundToInt().toString()) / 2f,
+                value,
+                cx - valuePaint.measureText(value) / 2f,
                 cy - 26f,
-                paint(54f, INK, bold = true),
+                valuePaint,
             )
+            valuePaint.clearShadowLayer()
             val unit = paint(20f, MUTED, mono = true)
             canvas.drawText("km/h", cx - unit.measureText("km/h") / 2f, cy + 6f, unit)
-            canvas.drawText("0 · ${speedLimit.roundToInt()}", cx - 28f, cy + 46f, smallLabel)
+
+            // Dim speed scale with the active mark glowing in accent.
+            val divisions = if (speedLimit > 40f) 6 else 4
+            val active = (fraction * divisions).roundToInt()
+            val labelRadius = radius - 18f * 3.05f
+            val labelPaint = paint(13f, 0x66FFFFFF, mono = true).apply {
+                textAlign = Paint.Align.CENTER
+            }
+            for (tick in 0..divisions) {
+                val a = PI + PI * tick / divisions
+                val text = (speedLimit * tick / divisions).roundToInt().toString()
+                val x = cx + cos(a).toFloat() * labelRadius
+                val baseline = cy + sin(a).toFloat() * labelRadius + 4.5f
+                if (tick == active) {
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = ACCENT
+                    labelPaint.setShadowLayer(16f, 0f, 0f, ACCENT)
+                    canvas.drawText(text, x, baseline, labelPaint)
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = 0xFFDDF7FF.toInt()
+                    canvas.drawText(text, x, baseline, labelPaint)
+                } else {
+                    labelPaint.clearShadowLayer()
+                    labelPaint.color = 0x66FFFFFF
+                    canvas.drawText(text, x, baseline, labelPaint)
+                }
+            }
 
             drawElevationChart(canvas, progress, distance)
         }
