@@ -16,8 +16,8 @@ android {
         applicationId = "dev.luna.worksout"
         minSdk = 26
         targetSdk = 37
-        versionCode = 102020300
-        versionName = "1.2.2.3.0"
+        versionCode = 102030000
+        versionName = "1.2.3.0.0"
     }
 
     buildTypes {

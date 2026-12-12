@@ -15,7 +15,11 @@ data class Profile(
     val birthDate: LocalDate? = null,
 ) {
     val isComplete: Boolean
-        get() = name.isNotBlank() && birthDate != null
+        get() = name.isNotBlank() && birthDate != null && hasActivityGender
+
+    /** The activity artwork only has a woman and a man set, so one is required. */
+    val hasActivityGender: Boolean
+        get() = gender == GENDER_WOMAN || gender == GENDER_MAN
 
     /** Whole years, or -1 when there is no valid date of birth. */
     val age: Int

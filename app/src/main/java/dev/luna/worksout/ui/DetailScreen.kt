@@ -1,5 +1,13 @@
 package dev.luna.worksout.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,14 +28,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,16 +46,28 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import dev.luna.worksout.export.GpxShare
+import dev.luna.worksout.export.VideoExporter
+import dev.luna.worksout.model.JourneyTrack
 import dev.luna.worksout.model.RouteMath
 import dev.luna.worksout.model.Workout
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
+
+private sealed interface VideoState {
+    data class Rendering(val progress: Float) : VideoState
+    data class Saved(val result: VideoExporter.Result) : VideoState
+    data class Failed(val message: String) : VideoState
+}
 
 @Composable
 fun DetailScreen(
     workout: Workout,
+    gender: String,
     onBack: () -> Unit,
     onDeleted: () -> Unit,
 ) {
@@ -59,6 +80,74 @@ fun DetailScreen(
         if (workout.maxSpeedMps > 0.0) workout.maxSpeedMps else RouteMath.maxSpeedMps(workout.points)
     }
     val altitude = remember(workout) { RouteMath.altitudeSummary(workout.points) }
+    val track = remember(workout) {
+        JourneyTrack(workout.points, workout.elapsedS, workout.maxSpeedMps)
+    }
+    var frame by remember(workout) {
+        mutableStateOf(
+            JourneyFrame(
+                progress = 0f,
+                distanceM = 0.0,
+                elapsedMs = 0L,
+                speedMps = track.speedAt(0f),
+                elevationM = track.elevationAt(0f),
+                gainM = 0.0,
+                bearingDeg = 0.0,
+            ),
+        )
+    }
+
+    var videoState by remember { mutableStateOf<VideoState?>(null) }
+    val scope = rememberCoroutineScope()
+    val main = remember { Handler(Looper.getMainLooper()) }
+
+    fun startExport() {
+        if (videoState is VideoState.Rendering) return
+        videoState = VideoState.Rendering(0f)
+        scope.launch {
+            runCatching {
+                VideoExporter.export(context, workout, gender) { progress ->
+                    main.post {
+                        val current = videoState
+                        if (current is VideoState.Rendering) {
+                            videoState = VideoState.Rendering(progress.coerceIn(0f, 1f))
+                        }
+                    }
+                }
+            }.onSuccess { result ->
+                videoState = VideoState.Saved(result)
+            }.onFailure { error ->
+                videoState = VideoState.Failed(
+                    error.message?.takeIf { it.isNotBlank() } ?: "The video could not be rendered.",
+                )
+            }
+        }
+    }
+
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startExport()
+        } else {
+            videoState = VideoState.Failed(
+                "Allow storage access to save the video in Movies/Luna Works Out.",
+            )
+        }
+    }
+
+    fun requestExport() {
+        val needsPermission = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsPermission) {
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            startExport()
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -87,30 +176,106 @@ fun DetailScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = workout.name,
-                        color = TextPrimary,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 32.sp,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActivityIcon(
+                        type = workout.type,
+                        gender = gender,
+                        size = 62.dp,
+                        framed = true,
+                        contentDescription = typeLabel(workout.type),
                     )
-                    Text(
-                        text = DateTimeFormatter.ofPattern("EEEE d MMMM · HH:mm", locale)
-                            .format(started),
-                        color = TextTertiary,
-                        fontSize = 12.sp,
-                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = workout.name,
+                            color = TextPrimary,
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 31.sp,
+                        )
+                        Text(
+                            text = DateTimeFormatter.ofPattern("EEEE d MMMM · HH:mm", locale)
+                                .format(started),
+                            color = TextTertiary,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
 
-            item {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Box(Modifier.height(320.dp)) {
-                        JourneyMap(
-                            points = workout.points,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+            if (workout.points.size >= 2) {
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Box(Modifier.height(452.dp)) {
+                            JourneyPlayer(
+                                track = track,
+                                type = workout.type,
+                                gender = gender,
+                                modifier = Modifier.fillMaxSize(),
+                                seconds = 30f,
+                            ) { updated -> frame = updated }
+                        }
+                    }
+                }
+
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Speedometer(
+                                valueMps = frame.speedMps,
+                                type = workout.type,
+                                label = "Live speed",
+                                peakMps = peakSpeed,
+                                modifier = Modifier.width(146.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                SectionLabel("ELEVATION · LIVE")
+                                ElevationChart(
+                                    points = workout.points,
+                                    progress = frame.progress,
+                                    height = 102.dp,
+                                )
+                                Row(Modifier.fillMaxWidth()) {
+                                    StatTile(
+                                        label = "Now",
+                                        value = if (frame.elevationM > 0.0) {
+                                            formatElevation(frame.elevationM)
+                                        } else {
+                                            "--"
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatTile(
+                                        label = "Climb",
+                                        value = formatElevation(frame.gainM),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    GlassCard(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("No route on this workout", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "This file has no GPS samples, so there is no map to play.",
+                                color = TextTertiary,
+                                fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
             }
@@ -166,28 +331,10 @@ fun DetailScreen(
             item {
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(
-                        Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Speedometer(
-                            valueMps = workout.averageSpeedMps,
-                            type = workout.type,
-                            label = "Average speed",
-                            peakMps = peakSpeed,
-                            modifier = Modifier.width(236.dp),
-                        )
-                    }
-                }
-            }
-
-            item {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(
                         Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        ElevationChart(workout.points)
+                        ElevationChart(workout.points, progress = frame.progress)
                         if (altitude != null) {
                             Row(Modifier.fillMaxWidth()) {
                                 StatTile(
@@ -227,7 +374,8 @@ fun DetailScreen(
 
             item {
                 Button(
-                    onClick = { GpxShare.share(context, workout) },
+                    onClick = { requestExport() },
+                    enabled = workout.points.size >= 2,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp),
@@ -235,9 +383,27 @@ fun DetailScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Accent,
                         contentColor = Color(0xFF03121A),
+                        disabledContainerColor = Color(0x14FFFFFF),
+                        disabledContentColor = TextTertiary,
                     ),
                 ) {
-                    Text("Export GPX", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("Export video", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
+            }
+
+            item {
+                Button(
+                    onClick = { GpxShare.share(context, workout) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0x1FFFFFFF),
+                        contentColor = TextPrimary,
+                    ),
+                ) {
+                    Text("Export GPX", fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 }
             }
 
@@ -269,6 +435,80 @@ fun DetailScreen(
                 )
             }
         }
+    }
+
+    when (val state = videoState) {
+        is VideoState.Rendering -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Rendering your video") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LinearProgressIndicator(
+                            progress = { state.progress },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Accent,
+                            trackColor = Color(0x24FFFFFF),
+                        )
+                        Text(
+                            "${(state.progress * 100).roundToInt()}% · 1080×1920 · 30 fps",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            fontFamily = LunaMono,
+                        )
+                        Text(
+                            "Keep the app open while the frames render. The finished MP4 goes to Movies/Luna Works Out.",
+                            color = TextTertiary,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                },
+                confirmButton = {},
+            )
+        }
+
+        is VideoState.Saved -> {
+            AlertDialog(
+                onDismissRequest = { videoState = null },
+                title = { Text("Video saved") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(state.result.displayName, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Movies/Luna Works Out",
+                            color = TextTertiary,
+                            fontSize = 11.sp,
+                            fontFamily = LunaMono,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            VideoExporter.share(context, state.result)
+                            videoState = null
+                        },
+                    ) { Text("Share", color = Accent) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { videoState = null }) { Text("Done", color = TextSecondary) }
+                },
+            )
+        }
+
+        is VideoState.Failed -> {
+            AlertDialog(
+                onDismissRequest = { videoState = null },
+                title = { Text("Video export failed") },
+                text = { Text(state.message) },
+                confirmButton = {
+                    TextButton(onClick = { videoState = null }) { Text("Close", color = Accent) }
+                },
+            )
+        }
+
+        null -> Unit
     }
 
     if (confirmDelete) {

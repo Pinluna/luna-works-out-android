@@ -65,12 +65,12 @@ private fun hasLocationPermission(context: Context): Boolean {
     return fine || coarse
 }
 
-private fun startRecording(context: Context, type: String) {
+private fun startRecording(context: Context, type: String, gender: String) {
     // Tracker first: the service reads the live state when it starts up and
     // would stop itself immediately if the workout had not begun yet.
     // The confirmed fix seeds the route so recording begins with a real point
     // instead of another cold search.
-    Tracker.start(context, type, GpsGate.lastFix())
+    Tracker.start(context, type, gender, GpsGate.lastFix())
     ContextCompat.startForegroundService(
         context,
         Intent(context, TrackingService::class.java),
@@ -149,8 +149,8 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
     }
 
     when {
-        profile == null -> ProfileScreen(
-            initial = null,
+        profile == null || !profile!!.hasActivityGender -> ProfileScreen(
+            initial = profile,
             onSave = { saved ->
                 profileStore.save(saved)
                 profile = saved
@@ -169,6 +169,7 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
 
         route == "record" || (route == "home" && trackerState.status != Tracker.Status.IDLE) -> {
             RecordingScreen(
+                gender = profile!!.gender,
                 onFinished = { workout: Workout? ->
                     stopRecordingService(context)
                     if (workout == null) {
@@ -198,6 +199,7 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
             } else {
                 DetailScreen(
                     workout = workout,
+                    gender = profile!!.gender,
                     onBack = { route = "home" },
                     onDeleted = {
                         store.delete(workout.id)
@@ -216,7 +218,7 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
                 onStart = { type ->
                     when (gps.status) {
                         GpsGate.Status.READY -> {
-                            startRecording(context, type)
+                            startRecording(context, type, profile!!.gender)
                             route = "record"
                         }
                         GpsGate.Status.NO_PERMISSION -> requestLocationPermissions()

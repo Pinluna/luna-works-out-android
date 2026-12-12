@@ -34,6 +34,7 @@ object Tracker {
     data class State(
         val status: Status = Status.IDLE,
         val type: String = "run",
+        val gender: String = "man",
         val startedMs: Long = 0L,
         val elapsedMs: Long = 0L,
         val distanceM: Double = 0.0,
@@ -73,7 +74,7 @@ object Tracker {
     }
 
     @SuppressLint("MissingPermission")
-    fun start(context: Context, type: String, seed: Location? = null) {
+    fun start(context: Context, type: String, gender: String, seed: Location? = null) {
         accumulatedMs = 0
         segmentStartedAt = SystemClock.elapsedRealtime()
         val startedMs = System.currentTimeMillis()
@@ -91,6 +92,7 @@ object Tracker {
         _state.value = State(
             status = Status.RECORDING,
             type = type,
+            gender = gender,
             startedMs = startedMs,
             altitudeM = if (seed?.hasAltitude() == true) seed.altitude else Double.NaN,
             accuracyM = if (seed?.hasAccuracy() == true) seed.accuracy else -1f,

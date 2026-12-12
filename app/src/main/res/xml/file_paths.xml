@@ -3,4 +3,7 @@
     <cache-path
         name="gpx"
         path="gpx/" />
+    <external-path
+        name="movies"
+        path="Movies/Luna Works Out/" />
 </paths>

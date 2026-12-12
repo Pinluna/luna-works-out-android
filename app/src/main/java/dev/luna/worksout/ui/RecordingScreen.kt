@@ -45,6 +45,7 @@ import android.provider.Settings
 
 @Composable
 fun RecordingScreen(
+    gender: String,
     onFinished: (Workout?) -> Unit,
     onDiscarded: () -> Unit,
 ) {
@@ -77,6 +78,14 @@ fun RecordingScreen(
                     Text("Discard", color = TextTertiary, fontSize = 13.sp)
                 }
                 Spacer(Modifier.weight(1f))
+                ActivityIcon(
+                    type = state.type,
+                    gender = gender,
+                    size = 34.dp,
+                    framed = true,
+                    contentDescription = typeLabel(state.type),
+                )
+                Spacer(Modifier.width(10.dp))
                 StatusPill(paused)
             }
 
@@ -148,6 +157,8 @@ fun RecordingScreen(
                         points = state.points,
                         modifier = Modifier.fillMaxSize(),
                         follow = true,
+                        markerType = state.type,
+                        gender = gender,
                     )
                     if (state.points.size < 2) {
                         Column(

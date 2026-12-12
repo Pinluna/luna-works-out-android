@@ -3,8 +3,6 @@ package dev.luna.worksout.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,7 +81,7 @@ fun HomeScreen(
     onOpen: (Workout) -> Unit,
     onEditProfile: () -> Unit,
 ) {
-    var selectedType by rememberSaveable { mutableStateOf("run") }
+    var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
     val weekStart = remember { startOfWeekMillis() }
     val week = workouts.filter { it.startedMs >= weekStart }
     val weekDistance = week.sumOf { it.distanceM }
@@ -156,7 +154,15 @@ fun HomeScreen(
                 }
             }
 
-            item { StartCard(selectedType, gps, onSelect = { selectedType = it }, onStart = { onStart(selectedType) }) }
+            item {
+                StartCard(
+                    selected = selectedType,
+                    gender = profile.gender,
+                    gps = gps,
+                    onSelect = { selectedType = it },
+                    onStart = { selectedType?.let(onStart) },
+                )
+            }
 
             item {
                 SectionLabel("YOUR ROUTES", Modifier.padding(top = 8.dp))
@@ -182,7 +188,7 @@ fun HomeScreen(
             }
 
             items(workouts, key = { it.id }) { workout ->
-                WorkoutRow(workout) { onOpen(workout) }
+                WorkoutRow(workout, profile.gender) { onOpen(workout) }
             }
         }
     }
@@ -190,7 +196,8 @@ fun HomeScreen(
 
 @Composable
 private fun StartCard(
-    selected: String,
+    selected: String?,
+    gender: String,
     gps: GpsGate.State,
     onSelect: (String) -> Unit,
     onStart: () -> Unit,
@@ -198,11 +205,16 @@ private fun StartCard(
     val ready = gps.status == GpsGate.Status.READY
     val searching = gps.status == GpsGate.Status.SEARCHING
     val label = when (gps.status) {
-        GpsGate.Status.READY -> "Start recording"
+        GpsGate.Status.READY -> if (selected == null) "Choose an activity" else "Start recording"
         GpsGate.Status.SEARCHING -> "Waiting for GPS…"
         GpsGate.Status.NO_PERMISSION -> "Allow location"
         GpsGate.Status.NEEDS_PRECISE -> "Allow precise location"
         GpsGate.Status.DISABLED -> "Turn on location"
+    }
+    val canStart = when {
+        searching -> false
+        gps.status == GpsGate.Status.READY -> selected != null
+        else -> true
     }
 
     GlassCard(Modifier.fillMaxWidth()) {
@@ -236,40 +248,57 @@ private fun StartCard(
                 }
 
                 Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     for (type in activityTypes) {
                         val active = type.key == selected
-                        Box(
+                        Column(
                             Modifier
-                                .clip(RoundedCornerShape(50))
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(
-                                    if (active) Accent.copy(alpha = 0.18f) else Color(0x0DFFFFFF),
+                                    if (active) Accent.copy(alpha = 0.16f) else Color(0x0AFFFFFF),
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = if (active) Accent.copy(alpha = 0.6f) else Color(0x1AFFFFFF),
-                                    shape = RoundedCornerShape(50),
+                                    color = if (active) Accent.copy(alpha = 0.65f) else Color(0x1AFFFFFF),
+                                    shape = RoundedCornerShape(16.dp),
                                 )
                                 .clickable { onSelect(type.key) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 3.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
+                            ActivityIcon(
+                                type = type.key,
+                                gender = gender,
+                                size = 48.dp,
+                                contentDescription = type.label,
+                            )
                             Text(
                                 text = type.label,
                                 color = if (active) Accent else TextSecondary,
-                                fontSize = 12.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             )
                         }
                     }
                 }
 
+                if (selected == null) {
+                    Text(
+                        "Pick an activity to unlock Start.",
+                        color = TextTertiary,
+                        fontSize = 10.sp,
+                    )
+                }
+
                 GpsLine(gps)
 
                 Button(
                     onClick = onStart,
-                    enabled = !searching,
+                    enabled = canStart,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -369,7 +398,7 @@ private fun ProfileButton(profile: Profile, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WorkoutRow(workout: Workout, onClick: () -> Unit) {
+private fun WorkoutRow(workout: Workout, gender: String, onClick: () -> Unit) {
     val locale = LocalLocale.current.platformLocale
     GlassCard(
         Modifier
@@ -381,14 +410,14 @@ private fun WorkoutRow(workout: Workout, onClick: () -> Unit) {
             Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .width(6.dp)
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Accent),
+            ActivityIcon(
+                type = workout.type,
+                gender = gender,
+                size = 46.dp,
+                framed = true,
+                contentDescription = typeLabel(workout.type),
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = workout.name,

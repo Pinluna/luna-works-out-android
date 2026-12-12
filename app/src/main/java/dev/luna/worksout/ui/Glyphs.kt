@@ -66,3 +66,30 @@ fun RecordDot(color: Color, modifier: Modifier = Modifier, size: Int = 10) {
         drawCircle(color = color, radius = this.size.minDimension / 2f)
     }
 }
+
+@Composable
+fun ReplayGlyph(color: Color, modifier: Modifier = Modifier, size: Int = 20) {
+    Canvas(modifier.size(size.dp)) {
+        val stroke = this.size.width * 0.11f
+        val pad = stroke
+        drawArc(
+            color = color,
+            startAngle = -50f,
+            sweepAngle = 285f,
+            useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(pad, pad),
+            size = Size(this.size.width - pad * 2, this.size.height - pad * 2),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            ),
+        )
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(this@Canvas.size.width * 0.50f, this@Canvas.size.height * 0.02f)
+            lineTo(this@Canvas.size.width * 0.50f, this@Canvas.size.height * 0.36f)
+            lineTo(this@Canvas.size.width * 0.20f, this@Canvas.size.height * 0.19f)
+            close()
+        }
+        drawPath(path, color = color)
+    }
+}

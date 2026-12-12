@@ -8,14 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,14 +67,22 @@ fun ProfileScreen(
 ) {
     val locale = LocalLocale.current.platformLocale
     var name by rememberSaveable { mutableStateOf(initial?.name ?: "") }
-    var gender by rememberSaveable { mutableStateOf(initial?.gender ?: "") }
+    var gender by rememberSaveable {
+        mutableStateOf(
+            initial?.gender?.takeIf {
+                it == Profile.GENDER_WOMAN || it == Profile.GENDER_MAN
+            } ?: "",
+        )
+    }
     var birthDate by rememberSaveable { mutableStateOf(initial?.birthDate?.toString()) }
     var showPicker by remember { mutableStateOf(false) }
 
     val editing = onCancel != null
     val date = birthDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     val age = date?.let { Period.between(it, LocalDate.now()).years } ?: -1
-    val ready = Profile.cleanedName(name).isNotEmpty() && age in 0..120
+    val ready = Profile.cleanedName(name).isNotEmpty() &&
+        age in 0..120 &&
+        (gender == Profile.GENDER_WOMAN || gender == Profile.GENDER_MAN)
 
     BackHandler(enabled = editing) { onCancel?.invoke() }
 
@@ -168,29 +174,21 @@ fun ProfileScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FieldLabel("GENDER")
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "optional",
-                                color = TextTertiary,
-                                fontSize = 10.sp,
-                            )
-                        }
+                        FieldLabel("ACTIVITY ICONS")
+                        Text(
+                            "Walk, run and hike use the icons for your choice.",
+                            color = TextTertiary,
+                            fontSize = 11.sp,
+                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             GenderChip("Woman", selected = gender == Profile.GENDER_WOMAN) {
-                                gender = if (gender == Profile.GENDER_WOMAN) "" else Profile.GENDER_WOMAN
+                                gender = Profile.GENDER_WOMAN
                             }
                             GenderChip("Man", selected = gender == Profile.GENDER_MAN) {
-                                gender = if (gender == Profile.GENDER_MAN) "" else Profile.GENDER_MAN
-                            }
-                            if (gender.isNotEmpty()) {
-                                TextButton(onClick = { gender = "" }) {
-                                    Text("Clear", color = TextTertiary, fontSize = 11.sp)
-                                }
+                                gender = Profile.GENDER_MAN
                             }
                         }
                     }

@@ -15,8 +15,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.luna.worksout.MainActivity
 import dev.luna.worksout.R
+import dev.luna.worksout.ui.activityIconBitmap
 import dev.luna.worksout.ui.formatDistance
 import dev.luna.worksout.ui.formatDuration
+import dev.luna.worksout.ui.typeLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -98,7 +100,7 @@ class TrackingService : Service() {
         val paused = state.status == Tracker.Status.PAUSED
         val title = when (state.status) {
             Tracker.Status.PAUSED -> "Workout paused"
-            else -> "Recording ${state.type}"
+            else -> "Recording ${typeLabel(state.type)}"
         }
         val text = if (state.status == Tracker.Status.IDLE) {
             "Ready"
@@ -113,6 +115,7 @@ class TrackingService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_route)
+            .setLargeIcon(activityIconBitmap(this, state.type, state.gender, 96, background = true))
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)

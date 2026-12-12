@@ -31,7 +31,12 @@ import kotlin.math.roundToInt
  * of pretending to know the climb.
  */
 @Composable
-fun ElevationChart(points: List<TrackPoint>, modifier: Modifier = Modifier) {
+fun ElevationChart(
+    points: List<TrackPoint>,
+    modifier: Modifier = Modifier,
+    progress: Float? = null,
+    height: androidx.compose.ui.unit.Dp = 132.dp,
+) {
     val profile = remember(points) { RouteMath.altitudeProfile(points) }
     val summary = remember(points) { RouteMath.altitudeSummary(points) }
     val total = profile.lastOrNull()?.first ?: 0.0
@@ -63,7 +68,7 @@ fun ElevationChart(points: List<TrackPoint>, modifier: Modifier = Modifier) {
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(132.dp),
+                .height(height),
         ) {
             val topPad = 8.dp.toPx()
             val bottomPad = 4.dp.toPx()
@@ -119,6 +124,68 @@ fun ElevationChart(points: List<TrackPoint>, modifier: Modifier = Modifier) {
                     join = StrokeJoin.Round,
                 ),
             )
+
+            // During playback the travelled part is bright and the rest of the
+            // profile stays visible but quiet, so the graph moves with the map.
+            if (progress != null) {
+                val p = progress.coerceIn(0f, 1f)
+                val targetDistance = total * p
+                val travelled = Path()
+                var headElevation = profile.first().second
+                var started = false
+                for (i in profile.indices) {
+                    val sample = profile[i]
+                    if (sample.first >= targetDistance) {
+                        if (!started) {
+                            travelled.moveTo(x(profile.first().first), y(profile.first().second))
+                            started = true
+                        }
+                        // Interpolate the final segment up to the play head.
+                        val before = profile[(i - 1).coerceAtLeast(0)]
+                        val span = (sample.first - before.first).coerceAtLeast(0.0001)
+                        val f = ((targetDistance - before.first) / span).coerceIn(0.0, 1.0)
+                        headElevation = before.second + (sample.second - before.second) * f
+                        travelled.lineTo(x(targetDistance), y(headElevation))
+                        break
+                    }
+                    if (!started) {
+                        travelled.moveTo(x(sample.first), y(sample.second))
+                        started = true
+                    } else {
+                        travelled.lineTo(x(sample.first), y(sample.second))
+                    }
+                }
+                if (!started) {
+                    headElevation = profile.last().second
+                }
+                drawPath(
+                    path = travelled,
+                    color = Accent,
+                    style = Stroke(
+                        width = 3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+
+                val headX = x(targetDistance)
+                drawLine(
+                    color = Color(0x66FFFFFF),
+                    start = Offset(headX, topPad),
+                    end = Offset(headX, size.height - bottomPad),
+                    strokeWidth = 1f,
+                )
+                drawCircle(
+                    color = Color(0xFFF5F7FF),
+                    radius = 4.dp.toPx(),
+                    center = Offset(headX, y(headElevation)),
+                )
+                drawCircle(
+                    color = Accent,
+                    radius = 2.dp.toPx(),
+                    center = Offset(headX, y(headElevation)),
+                )
+            }
 
             // Mark the highest point.
             val peak = profile.maxByOrNull { it.second }

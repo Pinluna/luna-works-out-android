@@ -104,20 +104,25 @@ object RouteMath {
      * The point [distanceM] metres from the start of the route, interpolated
      * between samples. Used by the journey animation.
      */
-    fun positionAtDistance(points: List<TrackPoint>, distanceM: Double): TrackPoint? {
+    fun positionAtDistance(
+        points: List<TrackPoint>,
+        distanceM: Double,
+        distances: List<Double>? = null,
+    ): TrackPoint? {
         if (points.isEmpty()) return null
         if (points.size == 1) return points.first()
-        val distances = cumulativeDistances(points)
-        val total = distances.last()
+        val table = distances?.takeIf { it.size == points.size }
+            ?: cumulativeDistances(points)
+        val total = table.last()
         if (total <= 0.0) return points.first()
         val target = distanceM.coerceIn(0.0, total)
-        var index = distances.binarySearch(target)
+        var index = table.binarySearch(target)
         if (index < 0) index = -index - 1
         index = index.coerceIn(1, points.lastIndex)
         val before = points[index - 1]
         val after = points[index]
-        val span = distances[index] - distances[index - 1]
-        val fraction = if (span > 0.0) ((target - distances[index - 1]) / span) else 0.0
+        val span = table[index] - table[index - 1]
+        val fraction = if (span > 0.0) ((target - table[index - 1]) / span) else 0.0
         return TrackPoint(
             lat = before.lat + (after.lat - before.lat) * fraction,
             lon = before.lon + (after.lon - before.lon) * fraction,

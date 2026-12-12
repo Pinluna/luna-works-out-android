@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.luna.worksout.data.Profile
 import dev.luna.worksout.model.RouteMath
 import dev.luna.worksout.model.TrackPoint
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
@@ -76,6 +77,13 @@ fun RouteMap(
     satellite: Boolean = false,
     progress: Float = 1f,
     markerPoint: TrackPoint? = null,
+    markerType: String? = null,
+    gender: String = Profile.GENDER_MAN,
+    mapBearing: Double = 0.0,
+    headingUp: Boolean = false,
+    centerMarker: Boolean = false,
+    precomputedDistances: DoubleArray? = null,
+    attributionPaddingBottom: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     val context = LocalContext.current
     val mapView = remember {
@@ -84,7 +92,10 @@ fun RouteMap(
             setMultiTouchControls(true)
             setUseDataConnection(true)
             controller.setZoom(initialZoom)
-            controller.setCenter(GeoPoint(52.3676, 4.9041))
+            controller.setCenter(
+                points.firstOrNull()?.let { GeoPoint(it.lat, it.lon) }
+                    ?: GeoPoint(52.3676, 4.9041),
+            )
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
     }
@@ -97,6 +108,18 @@ fun RouteMap(
             isGeodesic = true
         }.also { mapView.overlays.add(it) }
     }
+    // The full route stays visible but quiet while the bright line follows the
+    // play head, so the journey still reads as a whole.
+    val ghost = remember(mapView) {
+        Polyline().apply {
+            outlinePaint.color = 0x66FFFFFF
+            outlinePaint.strokeWidth = 6f
+            outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+            outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+            isGeodesic = true
+        }.also { mapView.overlays.add(0, it) }
+    }
+    val ghostPoints = remember(mapView) { arrayOfNulls<List<TrackPoint>>(1) }
     val marker = remember(mapView) {
         Marker(mapView).apply {
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
@@ -106,6 +129,9 @@ fun RouteMap(
             isEnabled = false
         }
     }
+    // The activity artwork only changes when the workout type or profile does.
+    val markerArt = remember(mapView) { arrayOfNulls<String>(1) }
+    val markerSizePx = (46 * context.resources.displayMetrics.density).toInt()
     // Fit the route once, then leave the map alone so the user can pan and zoom.
     val fitted = remember(mapView) { booleanArrayOf(false) }
     // osmdroid's zoomToBoundingBox hangs forever in Projection.getCloserPixel if
@@ -146,8 +172,32 @@ fun RouteMap(
                     view.setTileSource(source)
                     satelliteApplied[0] = satellite
                 }
-                val drawn = pointsUpTo(points, progress)
+                val drawn = pointsUpTo(points, progress, precomputedDistances)
                 route.setPoints(geoPointsFor(drawn))
+                if (progress < 1f && points.size >= 2) {
+                    if (ghostPoints[0] !== points) {
+                        ghost.setPoints(geoPointsFor(points))
+                        ghostPoints[0] = points
+                    }
+                    ghost.isEnabled = true
+                } else {
+                    ghost.isEnabled = false
+                }
+
+                if (markerType != null) {
+                    val key = "$markerType:$gender"
+                    if (markerArt[0] != key) {
+                        marker.icon = android.graphics.drawable.BitmapDrawable(
+                            context.resources,
+                            activityMarkerBitmap(context, markerType, gender, markerSizePx),
+                        )
+                        markerArt[0] = key
+                    }
+                }
+                // Marker.setRotation is applied on top of the map rotation.
+                // Zero keeps the artwork upright no matter which way the map
+                // is turned, which is what the heading-up player needs.
+                marker.rotation = 0f
 
                 val head = markerPoint ?: drawn.lastOrNull()
                 if (head != null) {
@@ -157,8 +207,31 @@ fun RouteMap(
                     marker.isEnabled = false
                 }
 
+                // Heading-up: osmdroid expects the inverse of the travel
+                // bearing so the direction of travel points at the top.
+                val desired = if (headingUp) (-mapBearing).toFloat() else 0f
+                var delta = (desired - view.mapOrientation) % 360f
+                if (delta > 180f) delta -= 360f
+                if (delta < -180f) delta += 360f
+                if (kotlin.math.abs(delta) > 0.7f) {
+                    view.setMapOrientation(view.mapOrientation + delta)
+                }
+
                 if (points.isNotEmpty()) {
                     when {
+                        // Playback keeps the moving head in the middle of the
+                        // screen. The map is already rotated heading-up.
+                        centerMarker && head != null -> {
+                            val moved = RouteMath.distanceM(
+                                view.mapCenter.latitude,
+                                view.mapCenter.longitude,
+                                head.lat,
+                                head.lon,
+                            )
+                            if (moved > 0.8) {
+                                view.controller.setCenter(GeoPoint(head.lat, head.lon))
+                            }
+                        }
                         // During playback the map follows the dot but keeps the
                         // zoom that was fitted to the whole journey.
                         follow && head != null -> {
@@ -197,6 +270,7 @@ fun RouteMap(
             text = if (satellite) "Imagery © Esri, Maxar" else "© OpenStreetMap contributors",
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .padding(start = 0.dp, bottom = attributionPaddingBottom)
                 .background(Color(0xB306070C))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             color = Color(0xCCFFFFFF),
@@ -206,20 +280,26 @@ fun RouteMap(
 }
 
 /** The part of [points] up to [progress] (0..1), ending with an interpolated head. */
-private fun pointsUpTo(points: List<TrackPoint>, progress: Float): List<TrackPoint> {
+private fun pointsUpTo(
+    points: List<TrackPoint>,
+    progress: Float,
+    precomputed: DoubleArray? = null,
+): List<TrackPoint> {
     if (points.isEmpty()) return emptyList()
     if (progress >= 1f) return points
     if (progress <= 0f) return points.take(1)
-    val distances = RouteMath.cumulativeDistances(points)
+    val distances: List<Double> = precomputed?.takeIf { it.size == points.size }?.asList()
+        ?: RouteMath.cumulativeDistances(points)
     val total = distances.lastOrNull() ?: 0.0
     if (total <= 0.0) return points.take(1)
     val target = total * progress.coerceIn(0f, 1f)
     val out = ArrayList<TrackPoint>()
     for (i in points.indices) {
+        // The distance table is monotonic, so stop at the play head.
         if (distances[i] > target) break
         out += points[i]
     }
-    val head = RouteMath.positionAtDistance(points, target)
+    val head = RouteMath.positionAtDistance(points, target, distances)
     if (head != null) out += head
     return out
 }
