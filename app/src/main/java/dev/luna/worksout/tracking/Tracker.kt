@@ -171,7 +171,9 @@ object Tracker {
         lastAccepted = null
         accumulatedMs = 0
         _state.value = State()
-        workout?.let { WorkoutStore(context.applicationContext).save(it) }
+        // The workout stays a draft until the user reviews it and gives it a
+        // name, so it only joins the saved list once they confirm.
+        workout?.let { WorkoutStore(context.applicationContext).saveDraft(it) }
         return workout
     }
 

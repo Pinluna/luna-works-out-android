@@ -308,7 +308,7 @@ private fun pointsUpTo(
  * osmdroid wants a list of GeoPoints. Very long tracks are thinned so the
  * playback animation does not allocate tens of thousands of objects per frame.
  */
-private fun geoPointsFor(points: List<TrackPoint>): List<GeoPoint> {
+internal fun geoPointsFor(points: List<TrackPoint>): List<GeoPoint> {
     if (points.size <= 1_500) {
         return points.map { GeoPoint(it.lat, it.lon) }
     }

@@ -59,6 +59,10 @@ data class Workout(
     }
 
     companion object {
+        /** The name a user should see after typing one into the review field. */
+        fun cleanedName(raw: String): String =
+            raw.trim().replace(Regex("\\s+"), " ").take(80).trim()
+
         fun fromJson(text: String): Workout? = runCatching {
             val root = JSONObject(text)
             val array = root.optJSONArray("points") ?: JSONArray()

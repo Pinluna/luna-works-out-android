@@ -37,6 +37,7 @@ import dev.luna.worksout.ui.HomeScreen
 import dev.luna.worksout.ui.LunaTheme
 import dev.luna.worksout.ui.ProfileScreen
 import dev.luna.worksout.ui.RecordingScreen
+import dev.luna.worksout.ui.RouteReviewScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,6 +105,9 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
     // and process recreation restore the same screen without a nav library.
     var route by rememberSaveable { mutableStateOf("home") }
     var workouts by remember { mutableStateOf(store.list()) }
+    // A finished recording is written as a draft, then reviewed and named
+    // before it joins the saved workouts.
+    var draft by remember { mutableStateOf(store.draft()) }
     var permissionDenied by remember { mutableStateOf(false) }
     var profile by remember { mutableStateOf(profileStore.load()) }
     var editingProfile by rememberSaveable { mutableStateOf(false) }
@@ -178,17 +182,45 @@ private fun LunaRoot(store: WorkoutStore, profileStore: ProfileStore) {
                             "No GPS points were recorded — nothing saved",
                             Toast.LENGTH_LONG,
                         ).show()
+                        route = "home"
                     } else {
-                        Toast.makeText(context, "Saved ${workout.name}", Toast.LENGTH_SHORT).show()
+                        // The route gets one review pass. Saving is what makes
+                        // the workout real; until then it stays a draft.
+                        draft = workout
+                        route = "review"
                     }
-                    workouts = store.list()
-                    route = workout?.let { "detail:${it.id}" } ?: "home"
                 },
                 onDiscarded = {
                     stopRecordingService(context)
                     route = "home"
                 },
             )
+        }
+
+        route == "review" ||
+            (route == "home" && draft != null && trackerState.status == Tracker.Status.IDLE) -> {
+            val pending = draft
+            if (pending == null) {
+                LaunchedEffect(Unit) { route = "home" }
+            } else {
+                RouteReviewScreen(
+                    workout = pending,
+                    gender = profile!!.gender,
+                    onSave = { edited ->
+                        store.save(edited)
+                        store.deleteDraft(edited.id)
+                        draft = null
+                        workouts = store.list()
+                        Toast.makeText(context, "Saved ${edited.name}", Toast.LENGTH_SHORT).show()
+                        route = "detail:${edited.id}"
+                    },
+                    onDiscard = {
+                        store.deleteDraft(pending.id)
+                        draft = null
+                        route = "home"
+                    },
+                )
+            }
         }
 
         route.startsWith("detail:") -> {

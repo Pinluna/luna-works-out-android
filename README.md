@@ -17,8 +17,9 @@ no cloud, and no analytics.
 
 ## What V1 does
 
-- A one-time local profile on first launch: name, date of birth, and optional
-  Woman/Man gender. No account and no server; edit it later from the home screen.
+- A one-time local profile on first launch: name, date of birth, and Woman/Man
+  gender. No account and no server; edit it later from the home screen. The
+  walking and running icons follow the chosen gender; hiking uses its own pair.
 - Start a run, ride, walk, hike, or drive and record it in a foreground service,
   so the screen can turn off and the workout keeps going. Recording only starts
   once GPS is confirmed at ±10 m or better.
@@ -27,14 +28,20 @@ no cloud, and no analytics.
   that tops out at 20 km/h (run/walk/hike), 40 km/h (ride) or 300 km/h (drive).
 - Real map with the recorded polyline, auto-following while recording.
 - Pause and resume (in the app or from the notification), finish, or discard.
+- Finishing opens a review with the whole route and its numbers: give the
+  workout a name, then save or discard. The route is locked once saved; an
+  unfinished review survives the app being killed.
 - Saves one JSON file per workout in app-private storage.
 - History on the home screen and a detail screen with:
-  - satellite route playback that draws the journey in, with play/pause,
-    replay and a scrub slider;
+  - satellite route playback that draws the journey in, with a heading-up or
+    north-up map, activity-icon marker, play/pause, replay and a scrub slider;
   - distance, time, average time per kilometre, ascent, and peak speed;
   - an average-speed speedometer with the peak marked;
   - an altitude-versus-distance profile with low/high points and descent;
-  - **Export GPX** through the system share sheet.
+  - **Export GPX** through the system share sheet;
+  - **Export video**: a portrait 1080×1920 MP4 of the journey with the map,
+    route, activity icon and the summary numbers burned in, saved to
+    `Movies/Luna Works Out/` and offered to the share sheet.
 - Week-to-date summary on the home screen.
 
 Out of scope for V1: splits, auto-pause, countdown, vibration cues, cloud sync,
@@ -150,6 +157,9 @@ Because the app is sandboxed, the practical bridge to the desktop app is
   without altitude. Current altitude is shown live from fixes that carry one.
 - The detail screen's journey playback draws the route in over Esri satellite
   tiles; it is 2D (no camera tilt) but includes play/pause, replay and scrubbing.
+- Finish writes the workout as a draft. The review screen only renames it; the
+  tracker's pause-aware elapsed time, distance and speed peak are saved as
+  recorded.
 - Elapsed time uses `SystemClock.elapsedRealtime()`, so it keeps counting while
   the device sleeps; pausing freezes it.
 - A partial wake lock is held while the service runs so GPS updates keep
@@ -165,7 +175,8 @@ app/src/main/java/dev/luna/worksout/
   MainActivity.kt          single-activity screens, permission flow
   LunaApp.kt               osmdroid configuration
   model/                   Workout, TrackPoint, RouteMath
-  data/WorkoutStore.kt     atomic JSON files, one per workout
+  data/WorkoutStore.kt     atomic JSON files, plus one draft per review
+  export/VideoExporter.kt  MP4/H.264 journey video through MediaCodec
   data/Profile.kt          local profile model, desktop-compatible JSON
   data/ProfileStore.kt     atomic profile.json
   tracking/Tracker.kt      recording state machine, GPS filtering, live stats
@@ -176,18 +187,20 @@ app/src/main/java/dev/luna/worksout/
   export/GpxShare.kt       cache + FileProvider + share sheet
   ui/                      Compose screens, glass styling, map view
   ui/RouteMap.kt           OSM / Esri map, partial route and moving marker
+  ui/RouteReviewScreen.kt  one-time naming review before saving
   ui/JourneyMap.kt         satellite journey playback with controls
   ui/ElevationChart.kt     altitude-versus-distance profile
-  ui/Speedometer.kt        green-to-red speed gauge
+  ui/Speedometer.kt        half-circle gauge with a glowing active speed
+  ui/ActivityIcons.kt      traced walk/run/hike/ride/drive vector icons
 app/src/test/               JVM unit tests (math, JSON, profile, GPX, rules)
 ```
 
 ## Tests
 
-42 JVM unit tests cover the distance, altitude, interpolation and peak-speed
+58 JVM unit tests cover the distance, altitude, interpolation and peak-speed
 maths, JSON round-trip and desktop schema compatibility, the profile format and
-atomic store, the ±10 m GPS confirmation rule, GPX validity/escaping, and unit
-formatting. They run without an emulator:
+atomic store, route trimming and draft handling, the ±10 m GPS confirmation
+rule, GPX validity/escaping, and unit formatting. They run without an emulator:
 
 ```bash
 ./gradlew :app:testDebugUnitTest

@@ -88,6 +88,13 @@ class WorkoutJsonTest {
     }
 
     @Test
+    fun cleanedNameCollapsesWhitespaceAndTrims() {
+        assertEquals("Sunday hike", Workout.cleanedName("  Sunday   hike  "))
+        assertEquals("", Workout.cleanedName("   "))
+        assertEquals(80, Workout.cleanedName("x".repeat(100)).length)
+    }
+
+    @Test
     fun averageSpeedUsesElapsedTime() {
         val workout = sample.copy(distanceM = 5_000.0, elapsedS = 1_000)
         assertEquals(5.0, workout.averageSpeedMps, 1e-9)
