@@ -92,7 +92,6 @@ fun DetailScreen(
                 speedMps = track.speedAt(0f),
                 elevationM = track.elevationAt(0f),
                 gainM = 0.0,
-                bearingDeg = 0.0,
             ),
         )
     }

@@ -50,8 +50,6 @@ import java.util.Locale
 import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
@@ -77,8 +75,8 @@ object VideoExporter {
 
     private const val MAP_TOP = 232f
     private const val MAP_BOTTOM = 1250f
-    private const val MAP_HEAD_X = WIDTH / 2f
-    private const val MAP_HEAD_Y = MAP_TOP + (MAP_BOTTOM - MAP_TOP) * 0.55f
+    private const val MAP_CENTER_X = WIDTH / 2f
+    private const val MAP_CENTER_Y = MAP_TOP + (MAP_BOTTOM - MAP_TOP) / 2f
 
     private const val ACCENT = 0xFF54C8F2.toInt()
     private const val INK = 0xFFF5F7FF.toInt()
@@ -196,12 +194,9 @@ object VideoExporter {
             }
 
             val frames = DURATION_SECONDS * FPS
-            var heading = track.bearingAt(0f).toFloat()
             for (frame in 0 until frames) {
                 ensureActive()
                 val progress = frame / (frames - 1).toFloat()
-                val target = track.bearingAt(progress).toFloat()
-                heading = smoothHeading(heading, target, 0.075f)
                 val canvas = try {
                     // Codec input surfaces prefer a hardware-accelerated canvas;
                     // a plain lockCanvas can produce garbled or empty frames on
@@ -211,7 +206,7 @@ object VideoExporter {
                     inputSurface.lockCanvas(null)
                 } ?: error("The video encoder did not provide a canvas")
                 try {
-                    renderer.draw(canvas, progress, heading)
+                    renderer.draw(canvas, progress)
                 } finally {
                     inputSurface.unlockCanvasAndPost(canvas)
                 }
@@ -360,16 +355,7 @@ object VideoExporter {
         }
         private val routeMeasure = PathMeasure(routePath, false)
         private val routeLength = routeMeasure.length
-        private val scale: Float = run {
-            val width = (mosaic.route.maxOfOrNull { it.x } ?: 1f) -
-                (mosaic.route.minOfOrNull { it.x } ?: 0f)
-            val height = (mosaic.route.maxOfOrNull { it.y } ?: 1f) -
-                (mosaic.route.minOfOrNull { it.y } ?: 0f)
-            min(
-                WIDTH * 0.80f / max(width, 1f),
-                (MAP_BOTTOM - MAP_TOP) * 0.66f / max(height, 1f),
-            ).coerceIn(0.16f, 2.6f)
-        }
+        private val scale: Float = mosaic.scale
         private val title = ellipsize(workout.name, paint(56f, INK, bold = true), 610f)
         private val date = DateTimeFormatter.ofPattern("EEEE d MMMM · HH:mm", Locale.getDefault())
             .format(Instant.ofEpochMilli(workout.startedMs).atZone(ZoneId.systemDefault()))
@@ -381,10 +367,10 @@ object VideoExporter {
             else -> 20f
         }
 
-        fun draw(canvas: Canvas, progress: Float, headingDeg: Float) {
+        fun draw(canvas: Canvas, progress: Float) {
             canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), background)
             drawHeader(canvas)
-            drawMap(canvas, progress, headingDeg)
+            drawMap(canvas, progress)
             drawStats(canvas, progress)
             drawGaugeAndChart(canvas, progress)
             drawFooter(canvas, progress)
@@ -403,7 +389,7 @@ object VideoExporter {
             canvas.drawText(type, pill.left + 17f, pill.centerY() + 8f, typePaint)
         }
 
-        private fun drawMap(canvas: Canvas, progress: Float, headingDeg: Float) {
+        private fun drawMap(canvas: Canvas, progress: Float) {
             val distance = track.distanceAt(progress)
             val head = track.positionAtDistance(distance) ?: return
             val headX = (mosaic.mercatorX(head.lon) - mosaic.originX).toFloat()
@@ -412,10 +398,11 @@ object VideoExporter {
             canvas.save()
             canvas.clipRect(0f, MAP_TOP, WIDTH.toFloat(), MAP_BOTTOM)
             canvas.save()
-            canvas.translate(MAP_HEAD_X, MAP_HEAD_Y)
-            canvas.rotate(-headingDeg)
+            // One fixed transform for every frame: the route never pans or
+            // rotates. Only the marker below moves along it.
+            canvas.translate(MAP_CENTER_X, MAP_CENTER_Y)
             canvas.scale(scale, scale)
-            canvas.translate(-headX, -headY)
+            canvas.translate(-mosaic.centerX, -mosaic.centerY)
             canvas.drawBitmap(mosaic.bitmap, 0f, 0f, null)
 
             routeFull.strokeWidth = 5.5f / scale
@@ -464,10 +451,14 @@ object VideoExporter {
             )
             canvas.drawRect(0f, MAP_BOTTOM - 90f, WIDTH.toFloat(), MAP_BOTTOM, shade)
 
+            // Same fixed transform as the map, so the icon sits exactly on
+            // the play head without moving the scenery under it.
+            val markerX = MAP_CENTER_X + (headX - mosaic.centerX) * scale
+            val markerY = MAP_CENTER_Y + (headY - mosaic.centerY) * scale
             canvas.drawBitmap(
                 marker,
-                MAP_HEAD_X - marker.width / 2f,
-                MAP_HEAD_Y - marker.height / 2f,
+                markerX - marker.width / 2f,
+                markerY - marker.height / 2f,
                 null,
             )
             canvas.drawText(
@@ -715,11 +706,28 @@ object VideoExporter {
         val originY: Double,
         val route: List<PointF>,
         val zoom: Int,
+        /** Screen pixels per mosaic pixel, fixed for the whole video. */
+        val scale: Float,
+        /** Centre of the route in mosaic pixels, pinned to the map centre. */
+        val centerX: Float,
+        val centerY: Float,
     ) {
         fun mercatorX(lon: Double): Double = lonToX(lon, zoom)
 
         fun mercatorY(lat: Double): Double = latToY(lat, zoom)
     }
+
+    private class MosaicFrame(
+        val zoom: Int,
+        val scale: Float,
+        val centerX: Double,
+        val centerY: Double,
+        val tileX0: Int,
+        val tileY0: Int,
+        val tileX1: Int,
+        val tileY1: Int,
+        val routeSpanPx: Double,
+    )
 
     /**
      * Downloads the satellite tiles covering the route once and lays them into
@@ -735,46 +743,29 @@ object VideoExporter {
         val fullZoom = 18
         val xs = DoubleArray(points.size) { lonToX(points[it].lon, fullZoom) }
         val ys = DoubleArray(points.size) { latToY(points[it].lat, fullZoom) }
-        val minXFull = xs.minOrNull() ?: 0.0
-        val maxXFull = xs.maxOrNull() ?: 0.0
-        val minYFull = ys.minOrNull() ?: 0.0
-        val maxYFull = ys.maxOrNull() ?: 0.0
-        val routeWFull = (maxXFull - minXFull).coerceAtLeast(1.0)
-        val routeHFull = (maxYFull - minYFull).coerceAtLeast(1.0)
 
+        // Pick the highest zoom whose route and full-screen still frame both
+        // fit the tile budget. Lower zooms cover the same screen area with
+        // fewer tiles, so this always terminates.
         var zoom = fullZoom
-        while (zoom > 8) {
-            val divisor = 2.0.pow(fullZoom - zoom)
-            val w = routeWFull / divisor
-            val h = routeHFull / divisor
-            if (max(w, h) <= 1300.0) break
+        var frame = mosaicFrame(xs, ys, fullZoom, zoom)
+        while (zoom > 8 && (
+                frame.routeSpanPx > 1300.0 ||
+                    frame.tileX1 - frame.tileX0 + 1 > 8 ||
+                    frame.tileY1 - frame.tileY0 + 1 > 8
+                )
+        ) {
             zoom--
-        }
-        // Keep the mosaic below ~8×8 tiles (2048 px, 16 MB).
-        while (zoom > 8) {
-            val divisor = 2.0.pow(fullZoom - zoom)
-            val pad = 170.0
-            val tx0 = floor((minXFull / divisor - pad) / 256.0).toInt()
-            val tx1 = floor((maxXFull / divisor + pad) / 256.0).toInt()
-            val ty0 = floor((minYFull / divisor - pad) / 256.0).toInt()
-            val ty1 = floor((maxYFull / divisor + pad) / 256.0).toInt()
-            if ((tx1 - tx0 + 1) <= 8 && (ty1 - ty0 + 1) <= 8) break
-            zoom--
+            frame = mosaicFrame(xs, ys, fullZoom, zoom)
         }
 
         val divisor = 2.0.pow(fullZoom - zoom)
         val xsZ = DoubleArray(points.size) { xs[it] / divisor }
         val ysZ = DoubleArray(points.size) { ys[it] / divisor }
-        val minX = xsZ.minOrNull() ?: 0.0
-        val maxX = xsZ.maxOrNull() ?: 0.0
-        val minY = ysZ.minOrNull() ?: 0.0
-        val maxY = ysZ.maxOrNull() ?: 0.0
-        val pad = 170.0
-
-        val tileX0 = floor((minX - pad) / 256.0).toInt()
-        val tileY0 = floor((minY - pad) / 256.0).toInt()
-        val tileX1 = floor((maxX + pad) / 256.0).toInt()
-        val tileY1 = floor((maxY + pad) / 256.0).toInt()
+        val tileX0 = frame.tileX0
+        val tileY0 = frame.tileY0
+        val tileX1 = frame.tileX1
+        val tileY1 = frame.tileY1
         val tileW = tileX1 - tileX0 + 1
         val tileH = tileY1 - tileY0 + 1
         val bitmap = Bitmap.createBitmap(tileW * 256, tileH * 256, Bitmap.Config.ARGB_8888)
@@ -831,7 +822,58 @@ object VideoExporter {
         for (index in xsZ.indices) {
             route += PointF((xsZ[index] - originX).toFloat(), (ysZ[index] - originY).toFloat())
         }
-        return Mosaic(bitmap, originX, originY, route, zoom)
+        return Mosaic(
+            bitmap = bitmap,
+            originX = originX,
+            originY = originY,
+            route = route,
+            zoom = zoom,
+            scale = frame.scale,
+            centerX = (frame.centerX - originX).toFloat(),
+            centerY = (frame.centerY - originY).toFloat(),
+        )
+    }
+
+    /**
+     * The tile window for a still, route-fitted frame at [zoom]. The window
+     * covers the whole map area, not just the route, so the paused video has
+     * imagery edge to edge.
+     */
+    private fun mosaicFrame(
+        xs: DoubleArray,
+        ys: DoubleArray,
+        fullZoom: Int,
+        zoom: Int,
+    ): MosaicFrame {
+        val divisor = 2.0.pow(fullZoom - zoom)
+        val minX = (xs.minOrNull() ?: 0.0) / divisor
+        val maxX = (xs.maxOrNull() ?: 0.0) / divisor
+        val minY = (ys.minOrNull() ?: 0.0) / divisor
+        val maxY = (ys.maxOrNull() ?: 0.0) / divisor
+        val routeW = (maxX - minX).coerceAtLeast(1.0)
+        val routeH = (maxY - minY).coerceAtLeast(1.0)
+        val scale = min(
+            WIDTH * 0.84 / routeW,
+            (MAP_BOTTOM - MAP_TOP) * 0.84 / routeH,
+        ).toFloat().coerceIn(0.16f, 2.6f)
+
+        val centerX = (minX + maxX) / 2.0
+        val centerY = (minY + maxY) / 2.0
+        // A little breathing room keeps the route stroke and marker clear of
+        // the clip edges.
+        val halfW = WIDTH / (2.0 * scale) + 32.0
+        val halfH = (MAP_BOTTOM - MAP_TOP) / (2.0 * scale) + 32.0
+        return MosaicFrame(
+            zoom = zoom,
+            scale = scale,
+            centerX = centerX,
+            centerY = centerY,
+            tileX0 = floor((centerX - halfW) / 256.0).toInt(),
+            tileY0 = floor((centerY - halfH) / 256.0).toInt(),
+            tileX1 = floor((centerX + halfW) / 256.0).toInt(),
+            tileY1 = floor((centerY + halfH) / 256.0).toInt(),
+            routeSpanPx = max(routeW, routeH),
+        )
     }
 
     private fun loadTile(context: Context, zoom: Int, x: Int, y: Int): Bitmap? {
@@ -892,11 +934,4 @@ object VideoExporter {
         return (0.5 - ln((1 + sinLat) / (1 - sinLat)) / (4 * PI)) * 256.0 * 2.0.pow(zoom)
     }
 
-    /** Same shortest-path trick as the on-screen player. */
-    private fun smoothHeading(current: Float, target: Float, fraction: Float): Float {
-        var delta = (target - current) % 360f
-        if (delta > 180f) delta -= 360f
-        if (delta < -180f) delta += 360f
-        return (current + delta * fraction + 360f) % 360f
-    }
 }

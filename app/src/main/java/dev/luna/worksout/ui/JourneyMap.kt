@@ -45,14 +45,13 @@ data class JourneyFrame(
     val speedMps: Double,
     val elevationM: Double,
     val gainM: Double,
-    val bearingDeg: Double,
 )
 
 /**
- * The animated journey: satellite map, heading-up rotation, upright activity
- * marker, live floating summary and a scrubber. The map turns to the direction
- * of travel so the route always reads forwards; the compass pill switches back
- * to the familiar north-up view.
+ * The animated journey: a still satellite map fitted to the whole route, an
+ * activity marker that travels along it, a live floating summary and a
+ * scrubber. The map never pans or turns while playing, so the route stays put
+ * and only the marker moves.
  */
 @Composable
 fun JourneyPlayer(
@@ -65,8 +64,6 @@ fun JourneyPlayer(
 ) {
     var progress by remember(track) { mutableFloatStateOf(0f) }
     var playing by remember(track) { mutableStateOf(false) }
-    var headingUp by remember(track) { mutableStateOf(true) }
-    var heading by remember(track) { mutableFloatStateOf(track.bearingAt(0f).toFloat()) }
 
     val frame = JourneyFrame(
         progress = progress,
@@ -75,7 +72,6 @@ fun JourneyPlayer(
         speedMps = track.speedAt(progress),
         elevationM = track.elevationAt(progress),
         gainM = track.gainAt(progress),
-        bearingDeg = heading.toDouble(),
     )
     LaunchedEffect(frame) { onFrame(frame) }
 
@@ -90,24 +86,12 @@ fun JourneyPlayer(
             val dt = ((now - last) / 1_000_000_000.0).toFloat().coerceIn(0f, 0.12f)
             last = now
             progress = (progress + dt / seconds.coerceAtLeast(4f)).coerceAtMost(1f)
-            val target = track.bearingAt(progress).toFloat()
-            heading = smoothHeading(heading, target, (dt * 6.5f).coerceIn(0.02f, 1f))
             if (progress >= 1f) playing = false
         }
     }
 
     val head = remember(track, progress) { track.positionAt(progress) }
     val paceMode = type != "ride" && type != "drive"
-    // Long routes need a wider follow camera, or every frame feels like a jump.
-    val followZoom = remember(track) {
-        when {
-            track.totalM >= 20_000 -> 12.5
-            track.totalM >= 10_000 -> 13.5
-            track.totalM >= 5_000 -> 14.5
-            track.totalM >= 2_000 -> 15.5
-            else -> 16.6
-        }
-    }
 
     Box(modifier) {
         RouteMap(
@@ -118,11 +102,6 @@ fun JourneyPlayer(
             markerPoint = head,
             markerType = type,
             gender = gender,
-            mapBearing = heading.toDouble(),
-            headingUp = headingUp,
-            centerMarker = playing || headingUp,
-            follow = playing,
-            initialZoom = followZoom,
             precomputedDistances = track.distancesM,
             attributionPaddingBottom = 62.dp,
         )
@@ -141,34 +120,14 @@ fun JourneyPlayer(
                 .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (playing) "LIVE JOURNEY" else if (progress >= 1f) "JOURNEY COMPLETE" else "JOURNEY",
-                    color = Accent,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = LunaMono,
-                )
-                Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0x99070C15))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
-                        .clickable { headingUp = !headingUp }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = if (headingUp) "HEADING UP" else "NORTH UP",
-                        color = if (headingUp) Accent else TextSecondary,
-                        fontSize = 9.sp,
-                        letterSpacing = 1.1.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = LunaMono,
-                    )
-                }
-            }
+            Text(
+                text = if (playing) "LIVE JOURNEY" else if (progress >= 1f) "JOURNEY COMPLETE" else "JOURNEY",
+                color = Accent,
+                fontSize = 9.sp,
+                letterSpacing = 1.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = LunaMono,
+            )
 
             Box(
                 Modifier
@@ -244,7 +203,6 @@ fun JourneyPlayer(
                             } else {
                                 if (progress >= 1f) {
                                     progress = 0f
-                                    heading = track.bearingAt(0f).toFloat()
                                 }
                                 playing = true
                             }
@@ -263,7 +221,6 @@ fun JourneyPlayer(
                     value = progress,
                     onValueChange = {
                         progress = it
-                        heading = track.bearingAt(it).toFloat()
                         playing = false
                     },
                     valueRange = 0f..1f,
@@ -335,12 +292,4 @@ private fun FloatStat(
             }
         }
     }
-}
-
-/** Shortest-path interpolation so 359° → 1° does not spin the map around. */
-private fun smoothHeading(current: Float, target: Float, fraction: Float): Float {
-    var delta = (target - current) % 360f
-    if (delta > 180f) delta -= 360f
-    if (delta < -180f) delta += 360f
-    return (current + delta * fraction + 360f) % 360f
 }

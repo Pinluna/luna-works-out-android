@@ -33,8 +33,9 @@ no cloud, and no analytics.
   unfinished review survives the app being killed.
 - Saves one JSON file per workout in app-private storage.
 - History on the home screen and a detail screen with:
-  - satellite route playback that draws the journey in, with a heading-up or
-    north-up map, activity-icon marker, play/pause, replay and a scrub slider;
+  - satellite route playback on a still, north-up map fitted to the whole
+    route: only the activity-icon marker travels, with play/pause, replay and
+    a scrub slider;
   - distance, time, average time per kilometre, ascent, and peak speed;
   - an average-speed speedometer with the peak marked;
   - an altitude-versus-distance profile with low/high points and descent;

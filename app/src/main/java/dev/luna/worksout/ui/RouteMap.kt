@@ -67,6 +67,9 @@ private object SatelliteTiles : OnlineTileSourceBase(
  * [progress] draws only the first fraction of the route, which lets the
  * detail screen replay the journey like a map animation. [markerPoint] is the
  * moving dot at the head of that line.
+ *
+ * The view is north-up and fits the whole route once. It only recentres while
+ * [follow] is on (live recording); playback leaves the map perfectly still.
  */
 @Composable
 fun RouteMap(
@@ -79,9 +82,6 @@ fun RouteMap(
     markerPoint: TrackPoint? = null,
     markerType: String? = null,
     gender: String = Profile.GENDER_MAN,
-    mapBearing: Double = 0.0,
-    headingUp: Boolean = false,
-    centerMarker: Boolean = false,
     precomputedDistances: DoubleArray? = null,
     attributionPaddingBottom: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
@@ -194,9 +194,7 @@ fun RouteMap(
                         markerArt[0] = key
                     }
                 }
-                // Marker.setRotation is applied on top of the map rotation.
-                // Zero keeps the artwork upright no matter which way the map
-                // is turned, which is what the heading-up player needs.
+                // The activity artwork always sits upright on the map.
                 marker.rotation = 0f
 
                 val head = markerPoint ?: drawn.lastOrNull()
@@ -207,33 +205,10 @@ fun RouteMap(
                     marker.isEnabled = false
                 }
 
-                // Heading-up: osmdroid expects the inverse of the travel
-                // bearing so the direction of travel points at the top.
-                val desired = if (headingUp) (-mapBearing).toFloat() else 0f
-                var delta = (desired - view.mapOrientation) % 360f
-                if (delta > 180f) delta -= 360f
-                if (delta < -180f) delta += 360f
-                if (kotlin.math.abs(delta) > 0.7f) {
-                    view.setMapOrientation(view.mapOrientation + delta)
-                }
-
                 if (points.isNotEmpty()) {
                     when {
-                        // Playback keeps the moving head in the middle of the
-                        // screen. The map is already rotated heading-up.
-                        centerMarker && head != null -> {
-                            val moved = RouteMath.distanceM(
-                                view.mapCenter.latitude,
-                                view.mapCenter.longitude,
-                                head.lat,
-                                head.lon,
-                            )
-                            if (moved > 0.8) {
-                                view.controller.setCenter(GeoPoint(head.lat, head.lon))
-                            }
-                        }
-                        // During playback the map follows the dot but keeps the
-                        // zoom that was fitted to the whole journey.
+                        // Live recording keeps the runner at the centre. The
+                        // playback screen leaves this off, so its map is still.
                         follow && head != null -> {
                             val moved = RouteMath.distanceM(
                                 view.mapCenter.latitude,
@@ -249,9 +224,11 @@ fun RouteMap(
                         // osmdroid's pixel projection loops without progress.
                         !fitted[0] && points.size >= 2 && laidOut && view.width > 0 && view.height > 0 -> {
                             fitted[0] = true
+                            // Snap rather than animate: the playback map must
+                            // be still from its very first frame.
                             view.zoomToBoundingBox(
                                 BoundingBox.fromGeoPoints(points.map { GeoPoint(it.lat, it.lon) }),
-                                true,
+                                false,
                                 72,
                             )
                         }
